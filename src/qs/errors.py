@@ -6,18 +6,32 @@ in HTTP failure bodies (``code``). ``docs/errors.md`` is generated from this tab
 test checks they match. Decided 2026-09-04 (dec:open-logging-and-errors).
 
 DELIBERATELY CROSS-CUTTING. This module belongs to none of the ten boxes: it sits loose at the top of
-``src/qs`` and is imported by the api, engine, sequencer, runtime and cli boxes. That is on purpose and was
+``src/qs`` and is imported by the api, sequencer and runtime boxes. That is on purpose and was
 weighed on 2026-09-11 (``dec:open-inside-the-box-discipline``). Promoting it to an eleventh package would
 mean revising ``dec:proposed-structure`` and would change nothing about behaviour; pushing pieces of it into
-the boxes that use them would recreate the duplication it exists to prevent. The published-surface rule in
-``tests/test_conventions.py`` permits this by construction — it polices imports between PACKAGES, so a top-
-level module is open to all of them.
+the boxes that use them would recreate the duplication it exists to prevent. Since 2026-12-08 it is a box
+like the packages (rule:qs-package-black-box-contracts): the others import only what ``__all__``
+publishes, and its Contract below is checked against the code by ``tests/test_conventions.py``.
+
+Contract
+--------
+Accepts: nothing; this is a fixed table.
+Returns: the codes, and one title, meaning and remedy per code.
+Raises: nothing.
+Emits: nothing. ``python -m qs.errors`` prints ``render_markdown()``.
+
+``ErrorCode``  Every code qs reports (``QS-…``), a ``StrEnum`` so a code compares equal to its text.
+``ErrorInfo(code, title, meaning, remedy)``  One catalogue entry. Frozen.
+``CATALOGUE``  ``dict[ErrorCode, ErrorInfo]`` with exactly one entry per code.
+``render_markdown() -> str``  The catalogue as the Markdown in ``docs/errors.md``.
 """
 
 from __future__ import annotations
 
 import enum
 from dataclasses import dataclass
+
+__all__ = ["CATALOGUE", "ErrorCode", "ErrorInfo", "render_markdown"]
 
 
 class ErrorCode(enum.StrEnum):

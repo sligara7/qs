@@ -18,7 +18,7 @@ def test_bits_demo_instrument_loads_devices_plans_and_engine(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     pytest.importorskip("apsbits")
-    from qs.sources.bits_instrument import BitsInstrumentSource
+    from qs.sources import BitsInstrumentSource
 
     monkeypatch.chdir(tmp_path)  # the demo instrument writes its RE.md dict and a SPEC file to cwd
     monkeypatch.setenv("MPLBACKEND", "Agg")
@@ -32,7 +32,7 @@ def test_happi_database_loads_devices_and_runs_a_plan(tmp_path: Path) -> None:
     happi = pytest.importorskip("happi")
     from happi.item import HappiItem
 
-    from qs.sources.happi_database import HappiDatabaseSource
+    from qs.sources import HappiDatabaseSource
 
     db = tmp_path / "db.json"
     client = happi.Client(path=str(db))

@@ -36,8 +36,8 @@ dev = [
 ]
 
 [project.scripts]
-qs = "qs.runtime.main:main"
-qsctl = "qs.cli.qsctl:main"
+qs = "qs.runtime:main"
+qsctl = "qs.cli:main"
 
 [build-system]
 requires = ["hatchling"]

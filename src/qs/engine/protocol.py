@@ -7,7 +7,7 @@ box can be built and tested against a shape rather than against the class.
 
 WHY ONLY ONE PROTOCOL HERE. The rule this project follows is: add one when a second
 implementation appears, or when a test needs a stand-in. The device box meets that bar —
-``tests/test_devices.py`` replaces the entire engine box with a ten-line fake — and the other
+``tests/test_devices_contract.py`` replaces the entire engine box with a ten-line fake — and the other
 three consumers of the engine host (the status reporter, the engine router and the sequencer)
 do not, yet. When one of them grows a fake, it earns a protocol of the same shape: named for
 what that caller needs, not for everything ``EngineHost`` can do.

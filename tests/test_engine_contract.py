@@ -16,10 +16,19 @@ from pathlib import Path
 
 import pytest
 
-from qs.engine import EngineEvent, EngineHost, EngineState, EventBus
-from qs.engine.host import RE_WORKER_ACTIVE_ENV
+from qs.engine import (
+    STATUS_CHANGE_KINDS,
+    EngineEvent,
+    EngineHost,
+    EngineHostError,
+    EngineState,
+    EngineThreadHost,
+    EventBus,
+    EventKind,
+    PlanOutcome,
+)
 from qs.registry import Registry
-from qs.sources.ipython_profile import IPythonProfileSource
+from qs.sources import IPythonProfileSource
 
 PROFILE = Path(__file__).parent / "profiles" / "minimal" / "startup"
 
@@ -60,8 +69,21 @@ class Recorder:
         self.events: list[EngineEvent] = []
         events.subscribe(self.events.append)
 
-    def of(self, kind: str) -> list[EngineEvent]:
+    def of(self, kind: EventKind) -> list[EngineEvent]:
         return [e for e in self.events if e.kind == kind]
+
+
+# ---- misuse is refused, not ignored -------------------------------------------------
+
+
+def test_requests_that_do_not_fit_the_state_raise_engine_host_error(host: EngineHost) -> None:
+    assert isinstance(host, EngineThreadHost), "Device Definitions rely on this protocol"
+    with pytest.raises(EngineHostError, match="No RunEngine"):
+        host.run_plan(lambda: iter(()), item_uid="too-early")
+    with pytest.raises(EngineHostError):
+        host.request_pause()
+    with pytest.raises(EngineHostError, match="already started"):
+        host.start()
 
 
 # ---- loading and adoption ------------------------------------------------------------
@@ -93,7 +115,7 @@ def test_profile_contents_are_collected(loaded: tuple[EngineHost, Registry]) -> 
 
 def test_worker_active_flag_and_ipython_patching(loaded: tuple[EngineHost, Registry]) -> None:
     host, _ = loaded
-    assert os.environ.get(RE_WORKER_ACTIVE_ENV) == "1", "profiles' is_re_worker_active() must be true"
+    assert os.environ.get("_QSERVER_RE_WORKER_ACTIVE") == "1", "profiles' is_re_worker_active() must be true"
     ns = host.load_result.namespace
     assert ns["ipython_marker"] == "set-by-profile", "get_ipython().user_ns must be the profile namespace"
 
@@ -117,14 +139,16 @@ def test_plan_runs_on_engine_thread_and_documents_reach_subscribers(
         return plan()
 
     outcome = host.run_plan(factory, item_uid="item-1").result(timeout=30)
-    assert outcome.succeeded, outcome
+    assert isinstance(outcome, PlanOutcome) and outcome.succeeded, outcome
     assert len(outcome.run_uids) == 1
     assert factory_thread == [host.engine_thread.ident]
     names = [n for n, _ in ns["docs"]]
     assert names.count("start") == 1 and names.count("stop") == 1 and names.count("event") == 3
-    assert [e.payload["item_uid"] for e in rec.of("plan_started")] == ["item-1"]
-    assert rec.of("plan_finished")[0].payload["outcome"].succeeded
+    assert [e.payload["item_uid"] for e in rec.of(EventKind.PLAN_STARTED)] == ["item-1"]
+    assert rec.of(EventKind.PLAN_FINISHED)[0].payload["outcome"].succeeded
     assert host.state is EngineState.IDLE
+    # every kind a plan run emits, bar progress, changes the status document
+    assert {e.kind for e in rec.events} - {EventKind.DEVICE_PROGRESS} <= STATUS_CHANGE_KINDS
 
 
 def test_pause_from_another_thread_then_resume(loaded: tuple[EngineHost, Registry]) -> None:
@@ -198,7 +222,7 @@ def test_run_refused_while_busy(loaded: tuple[EngineHost, Registry]) -> None:
     host, registry = loaded
     fut = host.run_plan(registry.resolve("slow_plan", ["motor"], {"n": 3, "dwell": 0.3}), item_uid="item-8")
     wait_for(lambda: host.state is EngineState.RUNNING)
-    with pytest.raises(Exception, match="cannot start a plan"):
+    with pytest.raises(EngineHostError, match="cannot start a plan"):
         host.run_plan(registry.resolve("count", [["det"]]), item_uid="item-9")
     assert fut.result(timeout=30).succeeded
 
@@ -217,7 +241,7 @@ def test_device_progress_streams_and_profile_hook_is_chained(
         registry.resolve("slow_plan", ["motor"], {"n": 2, "dwell": 0.05}), item_uid="item-10"
     ).result(timeout=30)
     assert outcome.succeeded
-    progress = [e.payload for e in rec.of("device_progress")]
+    progress = [e.payload for e in rec.of(EventKind.DEVICE_PROGRESS)]
     assert progress, "expected device_progress events during a motor move"
     completed = [p for p in progress if p.get("completed")]
     updates = [p for p in progress if not p.get("completed")]

@@ -5,7 +5,7 @@ from __future__ import annotations
 import typing
 from pathlib import Path
 
-from qs.sources.ipython_profile import IPythonProfileSource
+from qs.sources import IPythonProfileSource
 
 
 def test_profile_annotations_are_evaluated_not_deferred(tmp_path: Path) -> None:

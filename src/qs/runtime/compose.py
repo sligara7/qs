@@ -29,7 +29,7 @@ from qs.queue import QueueService
 from qs.registry import Registry
 from qs.runtime.config import Config
 from qs.sequencer import Sequencer
-from qs.sources import ProfileSource
+from qs.sources import BitsInstrumentSource, HappiDatabaseSource, IPythonProfileSource, ProfileSource
 
 logger = logging.getLogger(__name__)
 
@@ -53,20 +53,14 @@ def make_source(config: Config) -> ProfileSource:
     if kind == "ipython":
         if not config.startup.startup_dir:
             raise ValueError("startup.startup_dir is required for an IPython-style profile")
-        from qs.sources.ipython_profile import IPythonProfileSource
-
         return IPythonProfileSource(config.startup.startup_dir)
     if kind == "bits":
         if not config.startup.startup_module:
             raise ValueError("startup.startup_module is required for a BITS instrument")
-        from qs.sources.bits_instrument import BitsInstrumentSource
-
         return BitsInstrumentSource(config.startup.startup_module)
     if kind == "happi":
         if not config.startup.happi_path:
             raise ValueError("startup.happi_path is required for a happi database")
-        from qs.sources.happi_database import HappiDatabaseSource
-
         return HappiDatabaseSource(config.startup.happi_path)
     raise ValueError(f"Unknown startup.kind {kind!r}: use 'ipython', 'bits' or 'happi'")
 

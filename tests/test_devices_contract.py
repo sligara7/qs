@@ -1,7 +1,7 @@
 """The Device Definitions box at its own boundary (``cmp:device-definitions``).
 
 Until 2026-09-11 no test imported ``qs.devices`` at all: the box was exercised only by eight
-HTTP assertions in ``test_api.py``, from the far side of the API. These address what
+HTTP assertions in ``test_api_contract.py``, from the far side of the API. These address what
 ``qs.devices`` publishes directly.
 
 Note what the engine fixture below demonstrates. ``DeviceDefinitionService`` needs exactly
@@ -19,8 +19,13 @@ from typing import Any
 import pytest
 from ophyd.sim import SynAxis
 
-from qs.devices import DeviceDefinition, DeviceDefinitionError, DeviceDefinitionService
-from qs.engine import EngineHost, EngineThreadHost, EventBus
+from qs.devices import (
+    DeviceDefinition,
+    DeviceDefinitionError,
+    DeviceDefinitionRepository,
+    DeviceDefinitionService,
+)
+from qs.engine import EngineThreadHost
 from qs.persistence import InMemoryDeviceDefinitionRepository
 from qs.registry import Registry
 from qs.sources import LoadResult
@@ -48,15 +53,39 @@ class Unbuildable:
         raise RuntimeError("this device always fails to construct")
 
 
-def test_the_real_host_and_the_fake_both_satisfy_the_declared_seam() -> None:
-    """The point of the protocol: what the device box asks for, both can supply.
-
-    Checking the REAL EngineHost too is the half that matters. A protocol only the fake
-    satisfies would let this whole test module pass while the service could not be wired to
-    the thing it runs against in production.
-    """
+def test_the_fake_satisfies_the_declared_seam() -> None:
+    """What the device box asks of an engine host, the fake supplies. That the REAL EngineHost
+    supplies it too is the engine's promise, checked in tests/test_engine_contract.py."""
     assert isinstance(FakeEngineHost(), EngineThreadHost)
-    assert isinstance(EngineHost(events=EventBus()), EngineThreadHost)
+
+
+class DictRepository:
+    """A repository written here, to show the service needs nothing but the protocol."""
+
+    def __init__(self) -> None:
+        self.rows: dict[str, DeviceDefinition] = {}
+
+    def list_definitions(self) -> list[DeviceDefinition]:
+        return list(self.rows.values())
+
+    def get_definition(self, name: str) -> DeviceDefinition | None:
+        return self.rows.get(name)
+
+    def save_definition(self, definition: DeviceDefinition) -> None:
+        self.rows[definition.name] = definition
+
+    def delete_definition(self, name: str) -> bool:
+        return self.rows.pop(name, None) is not None
+
+
+def test_any_repository_honouring_the_protocol_will_do(registry: Registry) -> None:
+    repo = DictRepository()
+    assert isinstance(repo, DeviceDefinitionRepository)
+    service = DeviceDefinitionService(repository=repo, registry=registry, host=FakeEngineHost())
+    service.create(DeviceDefinition(name="m1", class_path="ophyd.sim.SynAxis"))
+    assert service.instantiate("m1").name == "m1" and list(repo.rows) == ["m1"]
+    service.delete("m1")
+    assert repo.rows == {} and not registry.has_device("m1")
 
 
 @pytest.fixture

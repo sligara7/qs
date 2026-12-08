@@ -5,12 +5,33 @@ the item, the root cause and what qs did; the deepest frame in profile code is n
 exception; tracebacks appear only at DEBUG (and in the item's history entry over HTTP).
 
 DELIBERATELY CROSS-CUTTING. This module belongs to none of the ten boxes: it sits loose at the top of
-``src/qs`` and is imported by the engine, sequencer and runtime boxes. That is on purpose and was weighed on
+``src/qs`` and is imported by the engine and runtime boxes. That is on purpose and was weighed on
 2026-09-11 (``dec:open-inside-the-box-discipline``). Promoting it to an eleventh package would mean revising
 ``dec:proposed-structure`` and would change nothing about behaviour; pushing pieces of it into the boxes
-that use them would recreate the duplication it exists to prevent. The published-surface rule in
-``tests/test_conventions.py`` permits this by construction — it polices imports between PACKAGES, so a top-
-level module is open to all of them.
+that use them would recreate the duplication it exists to prevent. Since 2026-12-08 it is a box like the
+packages (rule:qs-package-black-box-contracts): the others import only what ``__all__`` publishes, and its
+Contract below is checked against the code by ``tests/test_conventions.py``.
+
+Contract
+--------
+Accepts: any exception (bluesky ``FailedStatus`` is unwrapped into its status's error), and a log
+    level and stream.
+Returns: an ``ExceptionSummary``: the innermost exception and the deepest frame in profile code.
+Raises: nothing; a summary is always produced.
+Emits: log records only through the handler ``configure_logging`` installs.
+
+``ExceptionSummary(root, where, traceback)``  ``root`` is ``"Type: message"`` of the innermost
+    exception, ``where`` is ``"file.py:LINE in func"`` of the deepest frame outside libraries and
+    qs (or ``""``), ``traceback`` is the full formatted chain. Frozen.
+    ``.headline -> str``  ``root``, plus ``(at where)`` when a profile frame is known.
+``summarize(exc) -> ExceptionSummary``  Summarise ``exc`` as above.
+``TracebackPolicy(keep_tracebacks)``  A ``logging.Filter``. Unless ``keep_tracebacks``, it removes
+    a record's traceback and appends the exception's headline to its message instead.
+    ``.filter(record) -> bool``  Always ``True``; rewrites ``record`` in place as described.
+``configure_logging(level, stream) -> None``  Replace the root logger's handlers with one
+    one-line-per-record handler on ``stream`` (default stderr), filtered by ``TracebackPolicy``
+    (tracebacks kept only at DEBUG); quietens uvicorn's access log and httpx below WARNING. An
+    unknown ``level`` means INFO.
 """
 
 from __future__ import annotations
@@ -22,6 +43,8 @@ import traceback
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TextIO
+
+__all__ = ["ExceptionSummary", "TracebackPolicy", "configure_logging", "summarize"]
 
 _QS_PACKAGE_DIR = str(Path(__file__).resolve().parent)
 _LIBRARY_DIRS = tuple(

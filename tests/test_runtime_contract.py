@@ -11,11 +11,18 @@ depending on whose shell ran it.
 
 from __future__ import annotations
 
+import io
 import json
+import logging
+from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 
-from qs.runtime import Config, load_config
+from qs.runtime import Application, Config, build_application, list_plans, load_config, main
+
+PROFILE = Path(__file__).parent / "profiles" / "minimal" / "startup"
 
 
 def write_config(tmp_path, text: str) -> str:
@@ -190,3 +197,57 @@ def test_an_unwritable_dump_target_does_not_stop_the_service_starting(tmp_path) 
     """Reporting settings is a convenience; failing to report them is not fatal."""
     config = load_config(env={"QSERVER_SETTINGS_SAVE_TO_FILE": str(tmp_path / "no" / "such" / "dir.json")})
     assert isinstance(config, Config)
+
+
+# ---- building, listing and starting ---------------------------------------------------
+
+
+def test_list_plans_prints_the_profile_without_serving(tmp_path: Path) -> None:
+    config = load_config(
+        overrides={"startup.startup_dir": str(PROFILE), "database.url": f"sqlite:///{tmp_path}/x.sqlite"}
+    )
+    out = io.StringIO()
+    assert list_plans(config, out=out) == 0
+    text = out.getvalue()
+    assert "engine: adopted from profile" in text
+    assert "motor" in text and "SynAxis" in text
+    assert "count" in text and "scan" in text
+
+
+def test_build_application_wires_every_box_and_close_releases_them(tmp_path: Path) -> None:
+    config = load_config(
+        env={},
+        overrides={
+            "startup.startup_dir": str(PROFILE),  # no source passed: the one config names is made
+            "database.url": f"sqlite:///{tmp_path}/q.sqlite",
+            "http.allow_anonymous": True,
+            "engine.capture_console": False,
+        },
+    )
+    application = build_application(config)
+    try:
+        assert isinstance(application, Application) and application.config is config
+        status = TestClient(application.app).get("/api/status").json()
+        assert status["worker_environment_exists"] is True and status["items_in_queue"] == 0
+        assert application.services.host.engine_adopted, "the profile's own RunEngine is used"
+    finally:
+        application.close()
+    assert application.services.host.state.value == "closed"
+
+
+@pytest.fixture
+def root_logging() -> Iterator[None]:
+    """``main`` configures the root logger; put it back so later tests see what they expect."""
+    root = logging.getLogger()
+    handlers, level = list(root.handlers), root.level
+    yield
+    root.handlers[:] = handlers
+    root.setLevel(level)
+
+
+def test_main_lists_plans_and_exits_1_when_the_profile_will_not_load(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], root_logging: None
+) -> None:
+    assert main(["--list-plans", "--startup-dir", str(PROFILE)]) == 0
+    assert "count" in capsys.readouterr().out
+    assert main(["--list-plans", "--startup-dir", str(tmp_path)]) == 1  # no startup files there

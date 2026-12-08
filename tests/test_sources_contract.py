@@ -3,7 +3,7 @@
 ``sources`` is the box with the most implementations of one protocol — an NSLS-II style
 profile directory, an APS BITS instrument package, a happi database — and until 2026-09-11
 each was tested separately, so nothing said what they must have in common. That is the same
-asymmetry ``tests/test_persistence.py`` closed for the repositories: the checks below run
+asymmetry ``tests/test_persistence_contract.py`` closed for the repositories: the checks below run
 against all three, and a source that honours the protocol's signature while producing
 something the rest of the service cannot use now fails.
 
@@ -20,7 +20,14 @@ import pytest
 from bluesky.run_engine import RunEngine
 
 from qs.registry import Registry
-from qs.sources import LoadResult, ProfileSource
+from qs.sources import (
+    BitsInstrumentSource,
+    HappiDatabaseSource,
+    IPythonProfileSource,
+    LoadResult,
+    PlanFactory,
+    ProfileSource,
+)
 
 PROFILES = Path(__file__).parent / "profiles"
 
@@ -40,18 +47,12 @@ def _happi_database(tmp_path) -> str:
 
 def _build(kind: str, tmp_path, mp: pytest.MonkeyPatch) -> ProfileSource:
     if kind == "ipython":
-        from qs.sources.ipython_profile import IPythonProfileSource
-
         return IPythonProfileSource(PROFILES / "minimal" / "startup")
     if kind == "bits":
         pytest.importorskip("apsbits")
-        from qs.sources.bits_instrument import BitsInstrumentSource
-
         mp.chdir(tmp_path)  # the demo instrument writes into the working directory
         mp.setenv("MPLBACKEND", "Agg")
         return BitsInstrumentSource("apsbits.demo_instrument.startup")
-    from qs.sources.happi_database import HappiDatabaseSource
-
     return HappiDatabaseSource(_happi_database(tmp_path))
 
 
@@ -111,7 +112,8 @@ def test_nothing_private_is_published(result: LoadResult) -> None:
 
 
 def test_every_plan_is_callable(result: LoadResult) -> None:
-    not_callable = [name for name, plan in result.plans.items() if not callable(plan)]
+    plans: Mapping[str, PlanFactory] = result.plans
+    not_callable = [name for name, plan in plans.items() if not callable(plan)]
     assert not_callable == []
 
 

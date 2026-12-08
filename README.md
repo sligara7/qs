@@ -126,6 +126,14 @@ uv run pytest                       # unit + integration; UI and acceptance test
 uv run playwright install chromium  # once, for tests/ui (or an installed Chrome is used)
 ```
 
+- **Every box is a black box with a written contract.** Each package in `src/qs` (and the loose
+  `errors` and `diagnostics` modules) publishes its names in `__all__` and describes, in the
+  `Contract` section of its docstring, what it accepts, returns, raises and emits, with every
+  published name and public method. `tests/test_<box>_contract.py` tests the box only through
+  that contract, so its internals can be rewritten freely as long as that test passes.
+  `tests/test_conventions.py` fails the build when a contract is incomplete or disagrees with the
+  code's signatures, when a box or its contract test lacks one, or when anything reaches past
+  another box's published names (rule:qs-package-black-box-contracts).
 - `tests/` — engine host, queue, sequencer, HTTP API, bluesky-queueserver-api client, finch
   call replay (`tools/finch_client_check.mjs`, needs Node), the Playwright smoke-page test,
   `qsctl` and `--list-plans`, the BITS demo instrument and a happi database (dev extra), and

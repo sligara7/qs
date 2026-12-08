@@ -19,9 +19,8 @@ from bluesky_queueserver_api import BPlan
 from bluesky_queueserver_api.comm_base import RequestFailedError
 from bluesky_queueserver_api.http import REManagerAPI
 
-from qs.runtime.compose import Application, build_application
-from qs.runtime.config import load_config
-from qs.sources.ipython_profile import IPythonProfileSource
+from qs.runtime import Application, build_application, load_config
+from qs.sources import IPythonProfileSource
 
 PROFILE = Path(__file__).parent / "profiles" / "minimal" / "startup"
 API_KEY = "client-test-key"

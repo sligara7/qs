@@ -11,9 +11,8 @@ from pathlib import Path
 
 import uvicorn
 
-from qs.runtime.compose import Application, build_application
-from qs.runtime.config import load_config
-from qs.sources.ipython_profile import IPythonProfileSource
+from qs.runtime import Application, build_application, load_config
+from qs.sources import IPythonProfileSource
 
 PROFILE = Path(__file__).parent / "profiles" / "minimal" / "startup"
 
