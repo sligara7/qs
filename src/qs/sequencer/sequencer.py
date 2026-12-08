@@ -34,6 +34,15 @@ _EXIT_TO_STATE = {
 }
 
 
+def _run_metadata(item: QueueItem) -> dict[str, Any]:
+    """The item's metadata plus ``queue_server.queue_item_uid``, as bluesky-queueserver puts it
+    (3bc41d4, 2b561aa): a ``queue_server`` dict the submitter supplied is kept, the uid wins."""
+    md = dict(item.meta) if item.meta else {}
+    supplied = md.get("queue_server")
+    md["queue_server"] = {**(supplied if isinstance(supplied, dict) else {}), "queue_item_uid": item.item_uid}
+    return md
+
+
 class SequencerError(RuntimeError):
     """A refused queue operation; ``code`` names the catalogue entry (docs/errors.md)."""
 
@@ -263,7 +272,7 @@ class Sequencer:
         self._events.emit(EventKind.ITEM_STARTED, item_uid=item.item_uid, name=item.name)
         try:
             factory = self._registry.resolve(item.name, item.args, item.kwargs)
-            md = dict(item.meta) if item.meta else {}
+            md = _run_metadata(item)
             outcome = self._host.run_plan(factory, item_uid=item.item_uid, metadata=md).result()
         except (RegistryError, QueueError, EngineHostError) as exc:
             outcome = PlanOutcome(

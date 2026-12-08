@@ -18,7 +18,8 @@ Accepts: any exception (bluesky ``FailedStatus`` is unwrapped into its status's 
     level and stream.
 Returns: an ``ExceptionSummary``: the innermost exception and the deepest frame in profile code.
 Raises: nothing; a summary is always produced.
-Emits: log records only through the handler ``configure_logging`` installs.
+Emits: log records only through the handler ``configure_logging`` installs, with credentials
+    blanked by ``CredentialMask``.
 
 ``ExceptionSummary(root, where, traceback)``  ``root`` is ``"Type: message"`` of the innermost
     exception, ``where`` is ``"file.py:LINE in func"`` of the deepest frame outside libraries and
@@ -28,15 +29,20 @@ Emits: log records only through the handler ``configure_logging`` installs.
 ``TracebackPolicy(keep_tracebacks)``  A ``logging.Filter``. Unless ``keep_tracebacks``, it removes
     a record's traceback and appends the exception's headline to its message instead.
     ``.filter(record) -> bool``  Always ``True``; rewrites ``record`` in place as described.
+``CredentialMask``  A ``logging.Filter`` that replaces credentials in a record's message: the
+    value of ``api_key=``, ``access_token=`` or ``token=`` in a URL, and of an ``ApiKey`` or
+    ``Bearer`` authorization, become ``*******``.
+    ``.filter(record) -> bool``  Always ``True``; rewrites ``record`` in place when it held one.
 ``configure_logging(level, stream) -> None``  Replace the root logger's handlers with one
     one-line-per-record handler on ``stream`` (default stderr), filtered by ``TracebackPolicy``
-    (tracebacks kept only at DEBUG); quietens uvicorn's access log and httpx below WARNING. An
-    unknown ``level`` means INFO.
+    (tracebacks kept only at DEBUG) and ``CredentialMask``; quietens uvicorn's access log and
+    httpx below WARNING. An unknown ``level`` means INFO.
 """
 
 from __future__ import annotations
 
 import logging
+import re
 import sys
 import sysconfig
 import traceback
@@ -44,7 +50,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TextIO
 
-__all__ = ["ExceptionSummary", "TracebackPolicy", "configure_logging", "summarize"]
+__all__ = ["CredentialMask", "ExceptionSummary", "TracebackPolicy", "configure_logging", "summarize"]
 
 _QS_PACKAGE_DIR = str(Path(__file__).resolve().parent)
 _LIBRARY_DIRS = tuple(
@@ -169,6 +175,35 @@ class TracebackPolicy(logging.Filter):
         return True
 
 
+_CREDENTIALS = (
+    # ?api_key=... / &access_token=... : how a browser authenticates a websocket
+    (re.compile(r"\b(api_key|access_token|token)=[^&\s\"']+", re.IGNORECASE), r"\1=*******"),
+    # Authorization: ApiKey ... / Bearer ...
+    (re.compile(r"\b(apikey|bearer)\s+[^\s\"',]+", re.IGNORECASE), r"\1 *******"),
+)
+
+
+class CredentialMask(logging.Filter):
+    """Blank credentials a record's message carries in a URL query or an Authorization value.
+
+    Installed on qs's handler by ``configure_logging``. A browser can only authenticate a
+    websocket in the URL, so every server that logs request lines logs the key unless this runs.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        message = record.getMessage()
+        masked = _mask_credentials(message)
+        if masked != message:
+            record.msg, record.args = masked, ()
+        return True
+
+
+def _mask_credentials(text: str) -> str:
+    for pattern, replacement in _CREDENTIALS:
+        text = pattern.sub(replacement, text)
+    return text
+
+
 def configure_logging(level: str = "INFO", stream: TextIO | None = None) -> None:
     """Journald-friendly logging: one line per record, tracebacks only at DEBUG."""
     numeric = logging.getLevelName(level.upper())
@@ -177,6 +212,7 @@ def configure_logging(level: str = "INFO", stream: TextIO | None = None) -> None
     handler = logging.StreamHandler(stream or sys.stderr)
     handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)-7s %(name)s: %(message)s"))
     handler.addFilter(TracebackPolicy(keep_tracebacks=numeric <= logging.DEBUG))
+    handler.addFilter(CredentialMask())
     root = logging.getLogger()
     for old in list(root.handlers):
         root.removeHandler(old)

@@ -7,7 +7,9 @@ SQLite queue. No IOCs.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
+import logging
 import time
 from collections.abc import Iterator, Mapping
 from pathlib import Path
@@ -20,6 +22,7 @@ from qs.api import (
     Authenticator,
     Credential,
     EventBroadcaster,
+    LogStream,
     Principal,
     Services,
     SingleKeyAuthenticator,
@@ -225,6 +228,52 @@ def test_queue_add_get_move_remove(client: TestClient) -> None:
     assert client.post("/api/queue/clear").json()["success"] and status(client)["items_in_queue"] == 0
 
 
+def test_run_lists_follow_bluesky_queueserver(client: TestClient) -> None:
+    """'active' is every run of the current plan, open or closed; each names its plan."""
+    client.post(
+        "/api/queue/item/add", json={"item": {"name": "count", "args": [["det"]], "item_type": "plan"}}
+    )
+    client.post("/api/queue/start")
+    wait_for(lambda: status(client)["items_in_history"] == 1 and status(client)["manager_state"] == "idle")
+    active = client.get("/api/re/runs/active").json()["run_list"]
+    assert [(r["plan_name"], r["is_open"]) for r in active] == [("count", False)]
+    assert client.get("/api/re/runs/closed").json()["run_list"] == active
+    assert client.get("/api/re/runs/open").json()["run_list"] == []
+    assert client.post("/api/re/runs", json={"option": "active"}).json()["run_list"] == active
+
+
+def test_re_metadata_is_filtered_by_the_permitted_keys(application: Application) -> None:
+    """bluesky-queueserver 0cd5365/c9d0f1e: the keys filter what is RETURNED; default /scan_id,
+    /versions; nested values stay JSON; an empty list is refused. 're_metadata' is upstream's
+    key, 'metadata' finch's."""
+    md = application.services.host.engine.md
+    md["operator"], md["detector"] = "night shift", {"gain": 2, "mode": "fast"}
+
+    def get(keys: list[str] | None) -> dict:
+        services = application.services
+        if keys is not None:
+            engine = {**services.config["engine"], "permitted_re_metadata_keys": keys}
+            services = dataclasses.replace(services, config={**services.config, "engine": engine})
+        with TestClient(create_app(services), headers={"Authorization": f"Apikey {API_KEY}"}) as c:
+            return c.get("/api/re/metadata").json()
+
+    try:
+        default = get(None)
+        assert default["success"] and default["metadata"] == default["re_metadata"]
+        assert set(default["re_metadata"]) <= {"scan_id", "versions"}
+        assert isinstance(default["re_metadata"]["versions"], dict), "nested values are not stringified"
+        everything = get(["/"])["re_metadata"]
+        assert everything["operator"] == "night shift" and everything["detector"] == {
+            "gain": 2,
+            "mode": "fast",
+        }
+        assert get(["/detector/gain"])["re_metadata"] == {"detector": {"gain": 2}}
+        refused = get([])
+        assert refused["success"] is False and "not set" in refused["msg"]
+    finally:
+        del md["operator"], md["detector"]
+
+
 def test_items_run_only_after_start_and_stop_on_failure(client: TestClient) -> None:
     client.post(
         "/api/queue/item/add", json={"item": {"name": "count", "args": [["det"]], "kwargs": {"num": 2}}}
@@ -375,6 +424,30 @@ def test_info_websocket_streams_device_progress(client: TestClient) -> None:
         )
         assert any(p.get("completed") for p in progress)
     wait_for(lambda: status(client)["items_in_history"] == 1)
+
+
+def test_log_records_stream_on_the_info_websocket(client: TestClient, application: Application) -> None:
+    """bluesky-queueserver c0366e5/c6e1754: records under 'log_message', with levelno to filter on;
+    credentials masked; the transport's own records never streamed (they would feed themselves)."""
+    stream = LogStream(application.services.events)
+    stream.install()
+    try:
+        with client.websocket_connect(f"/api/info/ws?api_key={API_KEY}") as ws:
+            ws.receive_json()
+            logging.getLogger("uvicorn.error").warning("transport line")
+            logging.getLogger("bluesky.test").warning("detector cold, key=%s", "?api_key=leaky")
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                m = ws.receive_json()["msg"]
+                if "log_message" in m:
+                    break
+            record = m["log_message"]
+    finally:
+        stream.uninstall()
+    assert record["name"] == "bluesky.test", "the transport's line must not come first, or at all"
+    assert record["level"] == "WARNING" and record["levelno"] == logging.WARNING
+    assert record["message"] == "detector cold, key=?api_key=*******"
+    assert {"time", "module", "lineno"} <= set(record)
 
 
 def test_console_websocket(client: TestClient, application: Application) -> None:

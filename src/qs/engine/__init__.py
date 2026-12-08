@@ -19,8 +19,8 @@ Emits: ``EngineEvent``s on the ``EventBus``: ``state`` (host state), ``re_state`
     ``source_loaded`` (with device and plan counts, whether the engine was adopted),
     ``plan_started`` and ``plan_finished`` (with the outcome), and ``device_progress`` while a plan
     waits on devices (when progress is enabled). ``EventKind`` also names the kinds other boxes emit
-    on the same bus: ``queue_state``, ``item_started``, ``item_finished`` (qs.sequencer) and
-    ``console_output`` (qs.api).
+    on the same bus: ``queue_state``, ``item_started``, ``item_finished`` (qs.sequencer),
+    ``console_output`` and ``log_message`` (qs.api).
 
 ``EngineHost(events, engine_factory, progress_enabled, progress_min_update_period, thread_name)``
     One engine thread and one RunEngine. Keyword-only arguments. ``engine_factory`` builds the
@@ -40,9 +40,16 @@ Emits: ``EngineEvent``s on the ``EventBus``: ``state`` (host state), ``re_state`
     ``.experiment_metadata() -> dict[str, Any]``  The sync-experiment keys (``data_session``,
         ``cycle``, ``proposal``, ``username``, ``start_datetime``) present in ``RE.md``, as plain
         JSON values. Read off the engine thread; a failure to read comes back as ``{"error": ...}``.
-    ``.engine_metadata() -> dict[str, Any]``  All of ``RE.md``, non-scalar values as ``str``; a
-        failure to read comes back as ``{"error": ...}``.
-    ``.open_runs() -> list[dict[str, Any]]``  ``{"uid", "is_open", "scan_id"}`` per open run.
+    ``.engine_metadata() -> dict[str, Any]``  All of ``RE.md`` as plain JSON, nested values kept
+        (a value JSON cannot carry becomes its ``str``); a failure to read comes back as
+        ``{"error": ...}``.
+    ``.open_runs() -> list[dict[str, Any]]``  ``{"uid", "is_open", "scan_id", "plan_name"}`` per
+        open run; ``plan_name`` is the start document's, as text, and absent when it has none.
+    ``.run_list() -> list[dict[str, Any]]``  Every run the current (or last) plan opened, open or
+        closed, in the order opened, entries as ``open_runs`` with ``is_open`` set. Each run is
+        noted when its ``open_run`` returns (the plan is wrapped with bluesky's
+        ``plan_mutator``); nothing subscribes to documents.
+    ``.closed_runs() -> list[dict[str, Any]]``  The closed entries of ``run_list``.
     ``.collected_events() -> dict[str, Any]``  Events collected so far per stream of each open
         run, and their ``total``; read without subscribing to documents.
     ``.subscribers() -> dict[str, list[str]]``  The names of the RunEngine's callbacks, per

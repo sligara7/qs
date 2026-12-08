@@ -12,10 +12,12 @@ Emits: on the ``EventBus``: ``queue_state`` on every change of run state (with `
     ``stop_pending``, ``autostart`` and, when it stopped by itself, ``reason``); ``item_started``
     and ``item_finished`` (with ``exit_status``) around each item.
 Behaviour: while started (or with autostart on and items queued) and the engine is idle, it takes
-    the front item, resolves it through the registry, runs it on the engine and records a history
-    entry. A failed, aborted, stopped or halted item, or one that cannot be resolved, stops the
-    queue until someone starts it again. An empty queue goes idle. A history entry that cannot be
-    written is held in memory and the queue stops. Its loop runs on its own thread.
+    the front item, resolves it through the registry, runs it on the engine with the item's
+    ``meta`` plus ``queue_server.queue_item_uid`` as start-document metadata (a ``queue_server``
+    dict in ``meta`` is kept beside the uid), and records a history entry. A failed, aborted,
+    stopped or halted item, or one that cannot be resolved, stops the queue until someone starts it
+    again. An empty queue goes idle. A history entry that cannot be written is held in memory and
+    the queue stops. Its loop runs on its own thread.
 
 ``Sequencer(host, queue, registry, events, poll_interval, require_synced_experiment)``  Keyword-only
     arguments. With ``require_synced_experiment``, starting needs a ``data_session`` in the

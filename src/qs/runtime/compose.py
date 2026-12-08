@@ -17,6 +17,7 @@ from qs.api import (
     Authenticator,
     ConsoleCapture,
     EventBroadcaster,
+    LogStream,
     Services,
     SingleKeyAuthenticator,
     StatusReporter,
@@ -45,6 +46,8 @@ class Application:
         self.services.sequencer.close()
         self.services.host.shutdown()
         self.services.console.uninstall()
+        if self.services.log_stream is not None:
+            self.services.log_stream.uninstall()
         self.database.dispose()
 
 
@@ -87,6 +90,9 @@ def build_application(
     console = ConsoleCapture(events)
     if config.engine.capture_console:
         console.install()
+    log_stream = LogStream(events) if config.engine.stream_logs else None
+    if log_stream is not None:
+        log_stream.install()
 
     host = EngineHost(
         events=events,
@@ -106,6 +112,8 @@ def build_application(
 
     registry = Registry()
     registry.load_from(load_result)
+    for key in config.ignored_config:
+        logger.warning("[startup] ignoring config key %s: not applicable to qs", key)
     for name in config.ignored_environment:
         logger.warning("[startup] ignoring %s: not applicable to qs (HTTP only; no 0MQ, kernel, lock)", name)
     if config.http.api_key:
@@ -169,6 +177,7 @@ def build_application(
         device_max_depth=config.startup.device_max_depth,
         config=config.to_dict(),
         shutdown_callback=shutdown_callback,
+        log_stream=log_stream,
     )
     app = create_app(services, allow_origins=config.http.allow_origins, smoke_page=config.http.smoke_page)
     return Application(config=config, services=services, app=app, database=database)

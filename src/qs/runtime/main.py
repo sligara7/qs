@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import signal
 import sys
 from typing import Any
 
@@ -91,16 +92,38 @@ def main(argv: list[str] | None = None) -> int:
         host=config.http.host,
         port=config.http.port,
         log_level=args.log_level.lower(),
+        # uvicorn's own handlers would bypass qs's: no traceback policy, no credential mask, and
+        # its websocket-accept line carries ?api_key= in full. Its loggers propagate to ours.
+        log_config=None,
         proxy_headers=True,
         forwarded_allow_ips="*",
     )
     server = uvicorn.Server(uv_config)
     server_holder["server"] = server
+    # uvicorn shuts down on SIGTERM/SIGINT, then re-raises the signal under the handler it found.
+    # Python's defaults would kill the process on SIGTERM (skipping close() and every atexit
+    # handler) and raise KeyboardInterrupt on SIGINT; this handler ends the run normally instead.
+    previous = {sig: signal.signal(sig, _stop_requested) for sig in _STOP_SIGNALS}
     try:
         server.run()
+    except _StopRequested as stop:
+        logger.info("[shutdown] stopped by %s", stop.args[0])
     finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
         application.close()
     return 0
+
+
+_STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT)
+
+
+class _StopRequested(Exception):
+    """Raised by the stop-signal handler once uvicorn has shut down; ``args[0]`` names the signal."""
+
+
+def _stop_requested(signum: int, _frame: Any) -> None:
+    raise _StopRequested(signal.Signals(signum).name)
 
 
 def _log_load_failure(exc: BaseException) -> None:

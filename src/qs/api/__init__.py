@@ -15,15 +15,20 @@ Raises: ``AuthenticationError`` from an ``Authenticator`` (answered as HTTP 401)
     from ``SingleKeyAuthenticator`` built with neither a key nor anonymous access. Errors of the
     services are answered as ``success: false``, never raised to the caller.
 Emits: ``console_output`` on the ``EventBus`` for each line printed while ``ConsoleCapture`` is
-    installed; websocket messages to connected clients.
+    installed, and ``log_message`` for each log record while ``LogStream`` is installed; websocket
+    messages to connected clients (``/api/info/ws`` carries ``status``, ``device_progress`` and
+    ``log_message``). ``/api/re/runs`` lists the engine's ``run_list`` (``active``: all runs of the
+    current plan), and ``/api/re/metadata`` returns ``RE.md`` filtered by
+    ``engine.permitted_re_metadata_keys``, under ``re_metadata`` and ``metadata``.
 
 ``create_app(services, allow_origins, smoke_page) -> FastAPI``  The HTTP and websocket API over
     ``services``, with CORS for ``allow_origins`` and, if ``smoke_page``, the smoke page.
 ``Services(host, registry, queue, sequencer, events, authenticator, status, console, broadcaster,
-devices, device_max_depth, config, shutdown_callback)``  What the routes call: the engine host,
-    registry, queue service, sequencer, event bus, authenticator, status reporter, console
+devices, device_max_depth, config, shutdown_callback, log_stream)``  What the routes call: the engine
+    host, registry, queue service, sequencer, event bus, authenticator, status reporter, console
     capture, broadcaster, device definitions (optional), how deep devices are described, the
-    redacted config shown by ``/api/config/get``, and what ``/api/manager/stop`` calls.
+    redacted config shown by ``/api/config/get``, what ``/api/manager/stop`` calls, and the
+    ``LogStream`` when one is installed.
 ``Authenticator``  The protocol that turns a credential into a principal.
     ``.mode -> str``  The mode reported by ``/api/config/get`` and logs.
     ``.authenticate(credential) -> Principal``  The principal; AuthenticationError if refused.
@@ -63,6 +68,16 @@ devices, device_max_depth, config, shutdown_callback)``  What the routes call: t
     ``.uid -> str``  Changes whenever a message is added.
     ``.text(nlines) -> str``  The last ``nlines`` messages as one string.
     ``.messages() -> list[dict[str, Any]]``  Every kept message.
+``LogStream(events)``  A ``logging.Handler`` that puts each record reaching the root logger on the
+    bus as ``log_message`` ``{name, level, levelno, message, time, module, lineno}``, credentials
+    masked (bluesky-queueserver c0366e5, c6e1754). Records of the HTTP/websocket transport
+    (uvicorn, websockets, starlette, fastapi, httpx, httpcore, asyncio) are skipped, and a record
+    logged while one is being streamed on the same thread is dropped, so streaming cannot feed
+    itself.
+    ``.install() -> None``  Attach to the root logger; logger levels are not changed.
+    ``.uninstall() -> None``  Detach.
+    ``.filter(record) -> bool``  False for the transport's records; masks credentials otherwise.
+    ``.emit(record) -> None``  Publish the record; never raises into the caller.
 ``EventBroadcaster(events, max_queue)``  Bridges the thread-side ``EventBus`` to asyncio clients.
     ``.subscribe(predicate) -> AsyncIterator[asyncio.Queue[EngineEvent]]``  Async context manager:
         a queue receiving each event that passes ``predicate``, until exit. When ``max_queue`` is
@@ -73,6 +88,7 @@ from qs.api.app import create_app
 from qs.api.auth import AuthenticationError, Authenticator, Credential, Principal, SingleKeyAuthenticator
 from qs.api.console import ConsoleCapture
 from qs.api.deps import Services
+from qs.api.logstream import LogStream
 from qs.api.status import StatusReporter
 from qs.api.streams import EventBroadcaster
 
@@ -82,6 +98,7 @@ __all__ = [
     "ConsoleCapture",
     "Credential",
     "EventBroadcaster",
+    "LogStream",
     "Principal",
     "Services",
     "SingleKeyAuthenticator",

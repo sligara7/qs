@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from qs.diagnostics import ExceptionSummary, TracebackPolicy, configure_logging, summarize
+from qs.diagnostics import CredentialMask, ExceptionSummary, TracebackPolicy, configure_logging, summarize
 from qs.sources import IPythonProfileSource
 
 
@@ -63,3 +63,15 @@ def test_traceback_policy_keeps_the_journal_to_one_line_per_fault() -> None:
     finally:
         configure_logging("WARNING", stream=io.StringIO())  # leave the root quiet for other tests
     assert "Traceback (most recent call last)" in debug_stream.getvalue()
+
+
+def test_credentials_in_urls_and_headers_never_reach_the_record() -> None:
+    record = logging.LogRecord(
+        "uvicorn.error", logging.INFO, __file__, 1,
+        '%s - "WebSocket /api/status/ws?api_key=%s&x=1" [accepted] Authorization: ApiKey %s',
+        ("127.0.0.1:5", "s3cret-key", "other-key"), None,
+    )  # fmt: skip
+    assert CredentialMask().filter(record) is True
+    text = record.getMessage()
+    assert "s3cret-key" not in text and "other-key" not in text
+    assert "api_key=*******&x=1" in text and "ApiKey *******" in text

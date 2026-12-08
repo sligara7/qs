@@ -50,6 +50,22 @@ def stack(tmp_path: Path) -> Iterator[tuple[EngineHost, QueueService, Sequencer,
         db.dispose()
 
 
+def test_the_start_document_says_which_queue_item_made_the_run(stack) -> None:
+    """bluesky-queueserver 3bc41d4/2b561aa: the item uid goes under 'queue_server', and a
+    'queue_server' dict the submitter supplied is kept beside it."""
+    host, queue, seq, _ = stack
+    docs = host.load_result.namespace["docs"]
+    docs.clear()
+    item, _ = queue.add(
+        QueueItem(name="count", args=[["det"]], meta={"queue_server": {"origin": "finch"}, "operator": "aj"})
+    )
+    seq.queue_start()
+    wait_for(lambda: len(queue.history()) == 1)
+    (start,) = [doc for name, doc in docs if name == "start"]
+    assert start["queue_server"] == {"origin": "finch", "queue_item_uid": item.item_uid}
+    assert start["operator"] == "aj"
+
+
 def test_items_do_not_run_until_queue_started_then_run_in_order(stack) -> None:
     host, queue, seq, _ = stack
     a, _ = queue.add(QueueItem(name="count", args=[["det"]], kwargs={"num": 1}))

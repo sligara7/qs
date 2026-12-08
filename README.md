@@ -35,7 +35,11 @@ tests/
 Everything can be set three ways; later entries win:
 
 1. a YAML file named by `--config` or `QSERVER_CONFIG` (sections `startup`, `database`,
-   `http`, `engine`, `tiled`; see `tools/qs-hex-sim.example.yml`),
+   `http`, `engine`, `tiled`; see `tools/qs-hex-sim.example.yml`). A bluesky-queueserver config
+   file also loads: `storage.sqlite_path` sets the database (`storage.backend: redis` is refused,
+   since qs keeps its queue in SQL), `network.zmq_stream_logs` and
+   `worker.permitted_re_metadata_keys` set the settings below, and every key qs does not use is
+   named in a startup warning. qs's own sections win.
 2. environment variables (`QSERVER_*` names carried over from bluesky-queueserver /
    bluesky-httpserver where the concern survives, `QS_*` for the rest),
 3. flags on the `qs` command (`qs --help`).
@@ -49,6 +53,8 @@ Everything can be set three ways; later entries win:
 | profile startup directory | `startup.startup_dir` | `QS_STARTUP_DIR` | `--startup-dir` |
 | queue database (any SQLAlchemy URL) | `database.url` | `QS_DATABASE_URL` | `--database-url` |
 | stream device progress on the info websocket | `engine.stream_device_progress` | `QS_STREAM_DEVICE_PROGRESS` | |
+| stream log records on the info websocket (`log_message`, with `levelno`) | `engine.stream_logs` | `QS_STREAM_LOGS` | |
+| RE.md keys `/api/re/metadata` returns (default `/scan_id`, `/versions`; `/` for all) | `engine.permitted_re_metadata_keys` | `QSERVER_PERMITTED_RE_METADATA_KEYS` (`:`-separated) | |
 | refuse to run until an experiment is synced | `engine.require_synced_experiment` | `QS_REQUIRE_SYNCED_EXPERIMENT` | |
 
 The profile runs in-process and inherits the service's environment unchanged, so beamline
@@ -61,6 +67,12 @@ qs needs the profile's own environment, so it runs inside it: for a pixi-managed
 `pixi run -e <env> qs --config /etc/qs/qs.yml`. `docs/deploy/qs.service` is a systemd unit
 that does exactly that, with the API key and beamline variables in an environment file and
 the port set there. Python 3.12 or newer. Logs go to the journal: `journalctl -fu qs.service`.
+API keys never reach the log, including the `?api_key=` a browser puts on a websocket URL;
+`/api/config/get` shows them as `*******`.
+
+SIGTERM, SIGINT and `POST /api/manager/stop` all stop qs the same way: the server shuts down,
+the queue and engine are closed, the profile's `atexit` handlers run (bluesky's
+`BufferingWrapper` flushes its held documents there) and qs exits 0.
 
 Before serving, `qs --config ... --list-plans` loads the profile the way the service would and
 prints its devices and plans, which is the quickest check that a deployment will start.

@@ -10,6 +10,7 @@ from fastapi import Depends, HTTPException, Request
 
 from qs.api.auth import Authenticator, Credential, Principal
 from qs.api.console import ConsoleCapture
+from qs.api.logstream import LogStream
 from qs.api.status import StatusReporter
 from qs.api.streams import EventBroadcaster
 from qs.devices import DeviceDefinitionService
@@ -40,6 +41,7 @@ class Services:
     device_max_depth: int = 2
     config: dict[str, Any] = field(default_factory=dict)
     shutdown_callback: Any = None  # called by POST /api/manager/stop
+    log_stream: LogStream | None = None  # installed when engine.stream_logs is on
 
 
 def get_services(request: Request) -> Services:

@@ -227,6 +227,33 @@ def test_run_refused_while_busy(loaded: tuple[EngineHost, Registry]) -> None:
     assert fut.result(timeout=30).succeeded
 
 
+# ---- run lists (bluesky-queueserver 4a730e3, 39bb61f) -------------------------------------
+
+
+def test_run_lists_name_the_plan_and_the_scan_open_and_closed(loaded: tuple[EngineHost, Registry]) -> None:
+    host, registry = loaded
+    fut = host.run_plan(registry.resolve("count", [["det"]], {"num": 8, "delay": 0.2}), item_uid="runs-1")
+    wait_for(lambda: host.open_runs() != [])
+    (run,) = host.open_runs()
+    assert run["plan_name"] == "count" and isinstance(run["scan_id"], int) and run["is_open"] is True
+    assert fut.result(timeout=30).succeeded
+    assert host.open_runs() == []
+    assert host.closed_runs() == [
+        {"uid": run["uid"], "is_open": False, "scan_id": run["scan_id"], "plan_name": "count"}
+    ]
+
+
+@pytest.mark.parametrize(("given", "listed"), [(5, "5"), (None, None)])
+def test_a_plan_name_is_listed_as_text_or_left_out(
+    loaded: tuple[EngineHost, Registry], given, listed
+) -> None:
+    host, registry = loaded
+    plan = registry.resolve("count", [["det"]], {"md": {"plan_name": given}})
+    assert host.run_plan(plan, item_uid="runs-2").result(timeout=30).succeeded
+    (closed,) = host.closed_runs()
+    assert closed.get("plan_name", None) == listed and ("plan_name" in closed) is (listed is not None)
+
+
 # ---- device progress (waiting hook) ---------------------------------------------------
 
 

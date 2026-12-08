@@ -4,24 +4,33 @@ Contract
 --------
 Accepts: configuration from a YAML file (``--config`` or ``QSERVER_CONFIG``), then the
     bluesky-queueserver/httpserver environment variables, then command-line overrides, in rising
-    precedence; optionally a ready-made profile source.
+    precedence; optionally a ready-made profile source. The file may be a bluesky-queueserver one:
+    ``storage.sqlite_path`` sets the SQLite database, ``network.zmq_stream_logs`` and
+    ``worker.permitted_re_metadata_keys`` set qs's own settings, ``startup.startup_module`` implies a
+    BITS profile, and every other key of its sections is reported, never silently dropped; qs's
+    own sections win.
 Returns: a ``Config``, and an ``Application`` with every box built and wired: the profile loaded
     on the engine thread, the registry filled, the SQL queue, the sequencer thread running, stored
     device definitions instantiated, and the FastAPI app.
-Raises: ``FileNotFoundError`` for a missing config file; ``ValueError`` for an unknown override or
-    a startup kind without its path; whatever the profile source raises while loading.
-Emits: log lines on startup; ``main`` serves HTTP until stopped.
+Raises: ``FileNotFoundError`` for a missing config file; ``ValueError`` for an unknown override, an
+    unknown key in a qs section, ``storage.backend: redis``, or a startup kind without its path;
+    whatever the profile source raises while loading.
+Emits: log lines on startup (each ignored config key and environment variable named); ``main``
+    serves HTTP until stopped.
 
-``Config(startup, database, http, engine, tiled, config_path, ignored_environment)``  The effective
+``Config(startup, database, http, engine, tiled, config_path, ignored_environment, ignored_config)``
+    The effective
     configuration. Sections: ``startup`` (``kind`` ``ipython``/``bits``/``happi``, ``startup_dir``,
     ``startup_module``, ``happi_path``, ``device_max_depth``), ``database`` (``url``), ``http``
     (``host``, ``port``, ``api_key``, ``allow_anonymous``, ``allow_origins``,
     ``response_bytesize_limit``, ``smoke_page``), ``engine`` (``stream_device_progress``,
-    ``progress_min_update_period``, ``permitted_re_metadata_keys``, ``capture_console``,
+    ``progress_min_update_period``, ``permitted_re_metadata_keys`` (default ``/scan_id``,
+    ``/versions``), ``capture_console``, ``stream_logs`` (default off; env ``QS_STREAM_LOGS``),
     ``stall_after``, ``require_synced_experiment``), ``tiled`` (``uri``, ``api_key_env``,
-    ``api_key``). ``ignored_environment`` names predecessor variables qs does not use.
+    ``api_key``). ``ignored_environment`` names predecessor variables qs does not use,
+    ``ignored_config`` the bluesky-queueserver config keys it does not use.
     ``.to_dict(redact) -> dict[str, Any]``  Every setting as plain data; with ``redact`` (default)
-        the API keys are shortened or hidden.
+        the API keys become ``*******`` and the database password is hidden.
 ``load_config(config_path, env, overrides) -> Config``  Build the effective configuration from
     the file, ``env`` (default ``os.environ``) and ``overrides`` (``{"section.key": value}``; a None
     value is skipped). Writes it to ``QSERVER_SETTINGS_SAVE_TO_FILE`` when that is set.
@@ -30,12 +39,14 @@ Emits: log lines on startup; ``main`` serves HTTP until stopped.
     ``shutdown_callback`` is what the API calls to stop the server.
 ``Application(config, services, app, database)``  The built service: its config, the
     ``qs.api.Services`` it wired, the FastAPI ``app`` and the ``Database``.
-    ``.close() -> None``  Stop the sequencer and the engine thread, uninstall console capture, and
-        close the database.
+    ``.close() -> None``  Stop the sequencer and the engine thread, uninstall console capture and
+        the log stream, and close the database.
 ``list_plans(config, out) -> int``  Load the profile as the service would and print its devices
     and plans to ``out`` (default stdout), without serving; 1 if the profile fails to load.
 ``main(argv) -> int``  The ``qs`` console script: parse arguments, configure logging, then serve
-    over HTTP until stopped (0), or ``--list-plans``; 1 if the profile fails to load.
+    over HTTP, or ``--list-plans``; 1 if the profile fails to load. Stopped by SIGTERM, SIGINT or
+    ``/api/manager/stop``, it shuts the server down, closes the application, lets the profile's
+    atexit handlers run and returns 0, with no traceback. uvicorn logs through qs's handler.
 """
 
 from qs.runtime.compose import Application, build_application

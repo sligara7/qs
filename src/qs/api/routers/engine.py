@@ -68,17 +68,43 @@ async def re_halt(services: Services = Depends(get_services)) -> dict[str, Any]:
 
 @router.get("/re/metadata", dependencies=[Depends(require_scope("read:status"))])
 async def re_metadata(services: Services = Depends(get_services)) -> dict[str, Any]:
-    return ok("", metadata=services.host.engine_metadata())
+    """RE.md filtered by the permitted keys, as bluesky-queueserver returns it (0cd5365, c9d0f1e).
+
+    Answered under 're_metadata' (upstream's key) and 'metadata' (finch's client reads that)."""
+    keys = list(services.config.get("engine", {}).get("permitted_re_metadata_keys") or [])
+    if not keys:
+        return fail("Permitted RE metadata keys are not set", re_metadata={}, metadata={})
+    md = _filter_by_keys(services.host.engine_metadata(), keys)
+    return ok("", re_metadata=md, metadata=md)
+
+
+def _filter_by_keys(md: dict[str, Any], keys: list[str]) -> dict[str, Any]:
+    """Keep what an absolute key path ('/versions', '/versions/bluesky') names; '/' keeps all."""
+    if "/" in keys:
+        return md
+    wanted = {k.rstrip("/") for k in keys}
+
+    def walk(d: dict[str, Any], prefix: str) -> dict[str, Any]:
+        kept: dict[str, Any] = {}
+        for key, value in d.items():
+            path = f"{prefix}/{key}"
+            if path in wanted:
+                kept[key] = value
+            elif isinstance(value, dict) and (inner := walk(value, path)):
+                kept[key] = inner
+        return kept
+
+    return walk(md, "")
 
 
 def _run_list(services: Services, option: str) -> list[dict[str, Any]]:
-    running = services.host.state in (EngineState.RUNNING, EngineState.PAUSED)
-    if option in ("active", "open"):
-        return services.host.open_runs() if running else []
-    outcome = services.host.last_outcome
-    if outcome is None:
-        return []
-    return [{"uid": u, "is_open": False, "scan_id": None} for u in outcome.run_uids]
+    """bluesky-queueserver's options: 'active' is every run of the current plan."""
+    runs = services.host.run_list()
+    if option == "open":
+        return [r for r in runs if r["is_open"]]
+    if option == "closed":
+        return [r for r in runs if not r["is_open"]]
+    return runs
 
 
 @router.post("/re/runs", dependencies=[Depends(require_scope("read:status"))])

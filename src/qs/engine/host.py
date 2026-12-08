@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 from typing import Any, cast
 
 # bluesky re-exports RunEngineInterrupted without an explicit __all__ entry.
+from bluesky.preprocessors import plan_mutator
 from bluesky.run_engine import RunEngine, RunEngineInterrupted  # type: ignore[attr-defined]
 
 from qs.diagnostics import summarize
@@ -88,6 +89,25 @@ def _plain(value: Any) -> Any:
     if value is None or isinstance(value, (str, int, float, bool)):
         return value
     return str(value)
+
+
+def _run_entry(bundler: Any) -> dict[str, Any]:
+    """One run-list entry, as bluesky-queueserver lists it: plan_name only when the start
+    document has one, and as text (4a730e3, 39bb61f)."""
+    md = getattr(bundler, "_md", None) or getattr(bundler, "md", None) or {}  # noqa: SLF001
+    md = md if isinstance(md, Mapping) else {}
+    entry: dict[str, Any] = {
+        "uid": getattr(bundler, "_run_start_uid", None),  # noqa: SLF001
+        "is_open": True,
+        "scan_id": md.get("scan_id"),
+    }
+    plan_name = md.get("plan_name")
+    if plan_name is not None:
+        try:
+            entry["plan_name"] = plan_name if isinstance(plan_name, str) else str(plan_name)
+        except Exception:  # noqa: BLE001 - a name that cannot be shown is left out, as upstream does
+            pass
+    return entry
 
 
 def _callback_name(cb: Any) -> str:
@@ -153,6 +173,7 @@ class EngineHost:
         self._current_item_uid: str | None = None
         self._last_outcome: PlanOutcome | None = None
         self._last_error: str | None = None
+        self._runs: dict[str, dict[str, Any]] = {}  # runs of the current or last plan, by uid
 
     # ================================================================================
     # cap:engine-isolation — the dedicated thread, and faults contained on it
@@ -250,9 +271,9 @@ class EngineHost:
     def engine_metadata(self) -> dict[str, Any]:
         """The whole of the adopted engine's ``RE.md``, flattened for JSON.
 
-        Values that are not JSON scalars become their ``str()``, one level deep — the shape
-        ``/re/metadata`` has always returned. Compare :meth:`experiment_metadata`, which picks
-        out the sync-experiment keys and copies them recursively.
+        Copied recursively into plain JSON, as :meth:`experiment_metadata` does; a value JSON
+        cannot carry becomes its ``str()``. Until 2026-12-08 nested values were stringified one
+        level deep, so ``versions`` reached clients as text where bluesky-queueserver sends a dict.
 
         Reading ``RE.md`` can fail: at NSLS-II it is a Redis-backed mapping shared by every
         process on the beamline, so this is a network operation. A failure is reported in the
@@ -267,9 +288,7 @@ class EngineHost:
             md = dict(engine.md)
         except Exception as exc:  # noqa: BLE001 - RE.md may be a network-backed mapping
             return {"error": f"{type(exc).__name__}: {exc}"}
-        return {
-            k: (v if isinstance(v, (str, int, float, bool)) or v is None else str(v)) for k, v in md.items()
-        }
+        return {str(k): _plain(v) for k, v in md.items()}
 
     def open_runs(self) -> list[dict[str, Any]]:
         """Runs the engine currently has open: start uid and scan_id where known.
@@ -281,13 +300,43 @@ class EngineHost:
         engine = self._engine
         if engine is None:
             return []
-        out: list[dict[str, Any]] = []
-        for bundler in getattr(engine, "_run_bundlers", {}).values():  # noqa: SLF001
-            uid = getattr(bundler, "_run_start_uid", None)  # noqa: SLF001
-            md = getattr(bundler, "_md", None) or getattr(bundler, "md", None) or {}  # noqa: SLF001
-            scan_id = md.get("scan_id") if isinstance(md, dict) else None
-            out.append({"uid": uid, "is_open": True, "scan_id": scan_id})
-        return out
+        return [_run_entry(bundler) for bundler in list(getattr(engine, "_run_bundlers", {}).values())]  # noqa: SLF001
+
+    def run_list(self) -> list[dict[str, Any]]:
+        """Every run the current (or last) plan opened, open or closed, in the order they opened.
+
+        A run's bundler, which holds its scan_id and plan_name, is discarded when it closes, so
+        each run is noted at the moment its ``open_run`` returns (see :meth:`_noting_runs`).
+        """
+        still_open = {entry["uid"] for entry in self.open_runs()}
+        return [{**entry, "is_open": uid in still_open} for uid, entry in list(self._runs.items())]
+
+    def closed_runs(self) -> list[dict[str, Any]]:
+        """The closed entries of :meth:`run_list`."""
+        return [entry for entry in self.run_list() if not entry["is_open"]]
+
+    def _noting_runs(self, plan: Generator[Any, Any, Any]) -> Generator[Any, Any, Any]:
+        """``plan``, with each run's entry noted as it opens — no document subscription involved.
+
+        bluesky's own ``plan_mutator`` forwards everything else untouched; only the reply to an
+        ``open_run`` message (the new run's uid) is looked at, on the RunEngine's loop.
+        """
+
+        def on_open_run(msg: Any) -> tuple[Generator[Any, Any, Any] | None, None]:
+            if msg.command != "open_run":
+                return None, None
+
+            def opened() -> Generator[Any, Any, Any]:
+                uid = yield msg
+                engine = self._engine
+                for bundler in list(getattr(engine, "_run_bundlers", {}).values()):  # noqa: SLF001
+                    if getattr(bundler, "_run_start_uid", None) == uid:  # noqa: SLF001
+                        self._runs[str(uid)] = _run_entry(bundler)
+                return uid
+
+            return opened(), None
+
+        return cast("Generator[Any, Any, Any]", plan_mutator(plan, on_open_run))
 
     def collected_events(self) -> dict[str, Any]:
         """How many events each open run has collected, per stream — polled, never subscribed.
@@ -548,7 +597,8 @@ class EngineHost:
         self._events.emit(EventKind.PLAN_STARTED, item_uid=item_uid)
         outcome: PlanOutcome
         try:
-            plan = plan_factory()
+            self._runs = {}
+            plan = self._noting_runs(plan_factory())
             result = engine(plan, **metadata)
             outcome = self._outcome_from_result(item_uid, result)
         except RunEngineInterrupted:

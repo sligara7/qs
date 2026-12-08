@@ -1,7 +1,8 @@
 """The three send-only websockets finch opens (``cap:monitor-websockets``).
 
 * ``/api/status/ws`` — the status document once per second and on every change.
-* ``/api/info/ws`` — ``{"time", "msg": {"status": ...}}`` and ``{"time", "msg": {"device_progress": ...}}``.
+* ``/api/info/ws`` — ``{"time", "msg": {"status": ...}}``, ``{"time", "msg": {"device_progress": ...}}`` and,
+  with ``engine.stream_logs``, ``{"time", "msg": {"log_message": ...}}``.
 * ``/api/console_output/ws`` — ``{"time", "msg": <text>}``.
 
 Authentication as finch's client sends it: ``?api_key=`` / ``?access_token=`` on the
@@ -28,7 +29,7 @@ router = APIRouter(tags=["websockets"])
 
 AUTH_MESSAGE_TIMEOUT = 10.0
 
-_INFO_KINDS = STATUS_CHANGE_KINDS | {EventKind.DEVICE_PROGRESS}
+_INFO_KINDS = STATUS_CHANGE_KINDS | {EventKind.DEVICE_PROGRESS, EventKind.LOG_MESSAGE}
 
 EventQueue = asyncio.Queue[EngineEvent]
 DrainTask = asyncio.Task[None]
@@ -128,9 +129,9 @@ async def _info_body(ws: WebSocket, services: Services, queue: EventQueue, drain
             event = await asyncio.wait_for(queue.get(), timeout=max(0.05, 1.0 - (time.time() - last_status)))
         except TimeoutError:
             continue
-        if event.kind == EventKind.DEVICE_PROGRESS:
+        if event.kind in (EventKind.DEVICE_PROGRESS, EventKind.LOG_MESSAGE):
             await ws.send_text(
-                json.dumps({"time": event.time, "msg": {"device_progress": json_safe(dict(event.payload))}})
+                json.dumps({"time": event.time, "msg": {event.kind.value: json_safe(dict(event.payload))}})
             )
         else:
             await ws.send_text(

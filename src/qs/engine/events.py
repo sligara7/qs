@@ -52,6 +52,7 @@ class EventKind(enum.StrEnum):
     ITEM_FINISHED = "item_finished"
     """The sequencer finished an item. Payload: ``item_uid``, ``name``, ``exit_status``."""
     CONSOLE_OUTPUT = "console_output"
+    LOG_MESSAGE = "log_message"
     """One captured console message. Payload: ``time``, ``msg``."""
 
 
