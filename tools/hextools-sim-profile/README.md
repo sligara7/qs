@@ -1,39 +1,25 @@
 # hextools trial profile (development only)
 
-A qs startup directory that builds the HEX tomography devices from **hextools** (the
-package hex-profile-collection is moving to) with the PV prefixes served by
-`hex-ob/hex-simulated-beamline`, and exposes hextools' `tomo_flyscan` and `take_radiograph`
-plus bluesky's `count`, `mv`, `sleep`.
+A qs startup directory that builds **hextools'** HEX devices and plans, with hextools' own classes, at the PV
+prefixes served by the simulated HEX beamline ([hex_sim](https://github.com/sligara7/hex_sim)). It targets the
+package layout of hextools PR #151 (`hextools.devices.*`, `hextools.plans.*`); it is NOT a beamline profile.
 
-Environment (2026-09-04): hextools checkout at v0.2.3-128 and the ophyd-async fork its
-`pixi.lock` pins (jwlodek/ophyd-async @5495b4d8), installed with qs in a throwaway venv:
-
-    uv venv --python 3.12 .hextools-env
-    uv pip install -p .hextools-env/bin/python \
-        "ophyd-async[ca,pva] @ git+https://github.com/jwlodek/ophyd-async@5495b4d80acd7a98b69bdb7dab73f137a3dcc3ca"
-    uv pip install -p .hextools-env/bin/python -e ../hextools "nslsii @ git+https://github.com/NSLS2/nslsii@main" \
-        bluesky-tiled-plugins "tiled[client]" redis-json-dict rich pyyaml matplotlib fastapi uvicorn sqlalchemy pydantic ipython ophyd httpx
-    uv pip install -p .hextools-env/bin/python --no-deps -e .
-    source ../hex-ob/hex-simulated-beamline/scripts/env.sh
-    QSERVER_HTTP_SERVER_SINGLE_USER_API_KEY=hex .hextools-env/bin/python -m qs.runtime.main --config tools/qs-hextools-sim.example.yml
-
-Sim adjustments needed for the flyscan (all outside qs): motor `VMAX`/`ERES` are 0 in the
-sim (set VMAX to a few deg/s and ERES to 0.005 deg/count); run the encoder bridge with
-`--offset 0 --rate-hz 1000 --max-step 1` so PCOMP sees a continuous position that matches
-hextools' counts = deg / ERES convention.
-
-Trial-only patches in this directory (gaps found on 2026-09-04; the sim-side ones are fixed in hex-ob main as of the same day, so only the hextools shim remains):
-
-| file | works around |
+| file | what it does |
 |---|---|
-| `15-shims.py` | hextools main builds `StandardFlyable(logic)` and implements `prepare/kickoff/complete`; the pinned fork wants `logic.with_device()` and `on_prepare/on_kickoff/on_complete` |
+| `00-guard.py` | refuses to start unless EPICS CA/PVA search only `127.0.0.1`, and refuses to resolve any non-loopback host name, so nothing in the session can reach a beamline host |
+| `05-engine.py` | RunEngine with sim metadata, writing to the sim's Tiled (`http://127.0.0.1:8000`, `hex/raw`) |
+| `10-devices.py` | PandA, Kinetix-Det:1, rotation stage ry2 on real CA to the sim; the two PPS shutters **mocked** (the sim serves their PVs untyped, hex_sim issue) |
+| `20-plans.py` | bluesky's `count`/`mv`/`sleep`, hextools' `take_radiograph`, `tomo_dark_flat`, `tomo_flyscan` |
 
-Result (2026-09-04, after the sim fixes landed in hex-ob main): profile loads (5 devices,
-5 plans, stock hextools/ophyd-async classes, no device shims), `count`/`mv` succeed, and
-`tomo_flyscan` with the PandA alone runs to **success: 5 of 5 rows captured, run in Tiled
-with 5 primary events**. Requirements on the sim side: motor `VMAX` <= 10 deg/s (the sim's
-default now) and the encoder bridge run as `--offset 0 --rate-hz 2000 --max-step 2`
-(hextools' time-based PCOMP uses STEP=2 counts, so the injected position may not jump by
-more). With `kinetix1` included the detector kickoff still fails because ADSimDetector
-ignores external triggering and has already taken its frames; that is the one remaining
-simulator limit for the camera path.
+Run it with `tools/acceptance.sh hextools` (brings the sim up, installs qs into hextools' pixi `dev` env, runs a
+count/mv smoke through qs, cleans up). By hand:
+
+    source ~/git_projects/hex_sim/scripts/env.sh
+    export EPICS_PVA_AUTO_ADDR_LIST=NO EPICS_PVA_ADDR_LIST=127.0.0.1 QSERVER_HTTP_SERVER_SINGLE_USER_API_KEY=hexsim
+    cd <hextools> && pixi run -e dev python -m qs.runtime.main --config <qs>/tools/qs-hextools-sim.example.yml
+
+Always start it through `pixi run`: the env's python run directly skips conda activation, leaves
+`EPICS_HOST_ARCH` unset, and libca is then looked for under `epics/lib/perl/` (2026-12-08).
+
+Known sim gaps (2026-12-08, hub task `hex-sim-camera-trigger-and-pps-shutters`): the sim Kinetix free-runs in
+Edge trigger mode, so `tomo_flyscan` fails at kickoff; the PPS shutters are untyped.

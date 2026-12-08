@@ -1,6 +1,6 @@
 """ver:queueserver-api-client: bluesky-queueserver-api's HTTP client against a live qs.
 
-This is the Python client blop (and most other agents) use to talk to a queue server. qs is
+This is the Python client bluesky-adaptive (formerly blop) and most other agents use to talk to a queue server. qs is
 served by a real uvicorn server on a free port so the client's own HTTP code, auth header,
 status polling and success/failure handling are exercised unchanged.
 """
@@ -86,7 +86,7 @@ def test_auth_is_required_and_the_apikey_header_works(server: tuple[Application,
 
 
 def test_environment_is_open_and_open_is_tolerated(rm: REManagerAPI) -> None:
-    # blop's check_environment only needs worker_environment_exists; environment_open is a no-op.
+    # bluesky-adaptive's check_environment only needs worker_environment_exists; environment_open is a no-op.
     assert rm.status()["worker_environment_exists"] is True
     response = rm.environment_open()
     assert response["success"] is True
@@ -125,8 +125,9 @@ def test_add_start_wait_for_idle_and_history(rm: REManagerAPI) -> None:
         rm.queue_start()
 
 
-def test_autostart_runs_items_as_blop_submits_them(rm: REManagerAPI) -> None:
-    # blop's runner: queue_autostart(True), then item_add per suggestion, then listen for stops.
+def test_autostart_runs_items_as_bluesky_adaptive_submits_them(rm: REManagerAPI) -> None:
+    # bluesky-adaptive (bluesky_adaptive/queueserver.py @ 018bca8b, 2026-12-08) needs the queue running or
+    # autostart enabled by the operator, then calls item_add per suggestion and reads results from history_get.
     rm.queue_autostart(True)
     assert rm.status()["queue_autostart_enabled"] is True
     rm.item_add(BPlan("count", ["det"], num=1))

@@ -1,6 +1,9 @@
 #!/usr/bin/env node
-// Exercise the exact HTTP calls finch's queue-server client makes (src/api/qServer/requests.ts
-// on finch main) against a running qs, and check the response shapes finch's types declare.
+// Exercise the HTTP calls finch's queue-server client makes against a running qs, and check the
+// response shapes finch's types declare. Written from finch's src/api/qServer/requests.ts, which
+// finch replaced on 2026-09-29 (#66) with src/api/qServer/endpoints/*.ts generated from the same
+// bluesky-httpserver openapi.json; tests/test_finch_spec_is_current.py checks qs's copy of that spec
+// against a live finch checkout.
 // This is the executable form of the finch-compatibility check; it needs only Node >= 18.
 //
 //   QS_URL=http://localhost:60610 QS_API_KEY=test node tools/finch_client_check.mjs

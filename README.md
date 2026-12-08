@@ -6,7 +6,7 @@ It loads a beamline profile (NSLS-II IPython-style profile-collection, APS BITS
 instrument, or a happi device database), keeps the plans and ophyd / ophyd-async devices
 the profile defines, and runs a SQL-backed queue of plans **one at a time** through a
 **single RunEngine** that lives on its own thread. Everything is controlled over HTTP
-using the `bluesky-httpserver` API shape, so `finch` and `blop` work unchanged.
+using the `bluesky-httpserver` API shape, so `finch` and `bluesky-adaptive` (formerly `blop`) work unchanged.
 
 Design principles, from the design record in `.reflow2/`:
 
@@ -131,12 +131,15 @@ uv run playwright install chromium  # once, for tests/ui (or an installed Chrome
   `qsctl` and `--list-plans`, the BITS demo instrument and a happi database (dev extra), and
   the recorded conventions (no ZeroMQ, Python floor).
 - `tests/acceptance/` — successful plans and failure drills against the simulated HEX
-  beamline (`hex-ob/hex-simulated-beamline`, referenced, never vendored). Run with
-  `QS_HEX_SIM_URL=http://127.0.0.1:60610 QS_API_KEY=... uv run pytest -m acceptance` once
-  qs serves the HEX profile (`tools/qs-hex-sim.example.yml`) and the sim's `scripts/env.sh`
-  is sourced. `tools/hex_sim_fault_tests.sh` is the shell form of the same drills.
-- `.github/workflows/ci.yml` runs lint and the suite per pull request;
-  `sim-acceptance.yml` runs the acceptance layer nightly / on demand (advisory).
+  beamline ([hex_sim](https://github.com/sligara7/hex_sim), referenced, never vendored), run by
+  hand with `tools/acceptance.sh` (brings the sim up, boots hex-profile-collection with
+  `HEX_SIM=1` under qs, runs `pytest -m acceptance`, cleans up). `tools/acceptance.sh hextools`
+  does the same for the hextools trial profile with a count/mv smoke.
+  `tools/hex_sim_fault_tests.sh` is the shell form of the fault drills.
+- `tests/test_finch_spec_is_current.py` fails when finch's client spec (a live checkout,
+  `$FINCH_DIR`) differs from qs's copy in `tests/data`; refresh it with `tools/refresh_finch_ops.py`.
+- `.github/workflows/ci.yml` runs lint and the suite per pull request. There is no nightly sim
+  job: the sim's AD IOC images are built locally, and the one that existed never ran.
 - `tools/finch_playwright_check.py` drives finch's dev app against qs with Playwright
   (`docs/finch-queue-server-on-qs.png` is its output); `tools/hextools-sim-profile/` is the
   hextools trial profile.

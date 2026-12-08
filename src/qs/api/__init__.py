@@ -2,7 +2,7 @@
 
 Thin by design: every route translates HTTP into calls on the services it receives through
 :class:`qs.api.deps.Services`, and formats the answer the way bluesky-httpserver does
-(``{"success": bool, "msg": str, ...}``), so finch and blop work unchanged.
+(``{"success": bool, "msg": str, ...}``), so finch and bluesky-adaptive work unchanged.
 """
 
 from qs.api.app import create_app

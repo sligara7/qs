@@ -1,8 +1,8 @@
-"""Acceptance tests against a running qs on the HEX profile + hex-ob/hex-simulated-beamline.
+"""Acceptance tests against a running qs on the HEX profile + hex_sim (github.com/sligara7/hex_sim).
 
 Skipped unless QS_HEX_SIM_URL points at that qs. Needs: QS_API_KEY (default "hex"), the sim's
 scripts/env.sh sourced (EPICS_CA_ADDR_LIST etc.), docker for the fault drills, and HEX_SIM_DIR
-(default ~/git_projects/hex-ob/hex-simulated-beamline) to re-seed Tiled after it restarts.
+(default ~/git_projects/hex_sim) to re-seed Tiled after it restarts.
 """
 
 from __future__ import annotations
@@ -127,7 +127,7 @@ def sim() -> Sim:
     s = Sim(
         url,
         os.environ.get("QS_API_KEY", "hex"),
-        Path(os.environ.get("HEX_SIM_DIR", "~/git_projects/hex-ob/hex-simulated-beamline")).expanduser(),
+        Path(os.environ.get("HEX_SIM_DIR", "~/git_projects/hex_sim")).expanduser(),
     )
     try:
         s.status()

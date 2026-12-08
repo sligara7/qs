@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fault-injection drill for qs running the HEX profile against hex-ob/hex-simulated-beamline.
+# Fault-injection drill for qs running the HEX profile against hex_sim (github.com/sligara7/hex_sim).
 #
 # Kills dependencies while plans run and checks that the HTTP API stays responsive, that
 # failures are recorded and stop the queue (stop-and-wait), that /re/abort works while a
@@ -10,11 +10,11 @@
 # Needs: a running qs on the HEX profile, docker (containers hexsim-tiled, hexsim-redis,
 # hexsim-kinetix-ioc), and the sim's Tiled catalog seeded. Tiled runs `--temp`, so the
 # catalog is lost when its container restarts: test B re-seeds with scripts/seed.sh from
-# HEX_SIM_DIR (default ~/git_projects/hex-ob/hex-simulated-beamline).
+# HEX_SIM_DIR (default ~/git_projects/hex_sim).
 # Do not run against a real beamline.
 set -u
 B="${QS_URL:-http://127.0.0.1:60610}/api"; H="Authorization: ApiKey ${QS_API_KEY:-hex}"; J="Content-Type: application/json"
-SIM="${HEX_SIM_DIR:-$HOME/git_projects/hex-ob/hex-simulated-beamline}"
+SIM="${HEX_SIM_DIR:-$HOME/git_projects/hex_sim}"
 TESTS="${*:-A B C D}"
 
 st() { curl -s -m 5 -H "$H" "$B/status" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d['items_in_history'], d['manager_state'], d['re_state'], d['running_item_uid'] or '-')" 2>/dev/null || echo "API-UNRESPONSIVE"; }
