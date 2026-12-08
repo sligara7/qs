@@ -254,6 +254,60 @@ def test_a_plan_name_is_listed_as_text_or_left_out(
     assert closed.get("plan_name", None) == listed and ("plan_name" in closed) is (listed is not None)
 
 
+# ---- live readings, read-only (req:qs-read-only-device-readings) ----------------------------
+
+
+def test_readings_of_a_signal_and_a_derived_one_arrive_with_units(
+    loaded: tuple[EngineHost, Registry],
+) -> None:
+    from ophyd_async.core import derived_signal_r, soft_signal_rw
+
+    host, _ = loaded
+    eres = soft_signal_rw(float, 0.005, name="eres", units="deg")
+
+    def per_rev(eres: float) -> int:
+        return round(360 / eres)
+
+    counts = derived_signal_r(per_rev, derived_units="counts", eres=eres)
+    counts.set_name("counts_per_rev")
+    for signal in (eres, counts):
+        host.run_on_engine_loop(signal.connect(), timeout=10)
+
+    def put(value: float) -> None:  # a set() starts at once, so it is made on the engine's loop
+        async def setting() -> None:
+            await eres.set(value)
+
+        host.run_on_engine_loop(setting(), timeout=10)
+
+    seen, derived = [], []
+    stop = host.subscribe_reading(eres, seen.append)
+    host.subscribe_reading(counts, derived.append)
+    wait_for(lambda: seen and derived)
+    assert seen[-1]["value"] == 0.005 and "timestamp" in seen[-1], "the current reading comes first"
+    assert derived[-1]["value"] == 72000
+    put(0.01)
+    wait_for(lambda: seen[-1]["value"] == 0.01 and derived[-1]["value"] == 36000)
+    stop()
+    time.sleep(0.2)
+    before = len(seen)
+    put(0.02)
+    time.sleep(0.3)
+    assert len(seen) == before, "nothing arrives after unsubscribing"
+    assert (host.fetch_units(eres), host.fetch_units(counts)) == ("deg", "counts")
+
+
+def test_only_objects_that_publish_readings_can_be_watched(loaded: tuple[EngineHost, Registry]) -> None:
+    host_, registry = loaded
+    with pytest.raises(EngineHostError, match="cannot be watched"):
+        host_.subscribe_reading(registry.get_device("motor"), lambda reading: None)  # a sync ophyd SynAxis
+    assert host_.fetch_units(object()) is None, "fetch_units answers None rather than raising"
+
+
+def test_watching_needs_an_engine(host: EngineHost) -> None:
+    with pytest.raises(EngineHostError, match="No RunEngine"):
+        host.subscribe_reading(object(), lambda reading: None)
+
+
 # ---- device progress (waiting hook) ---------------------------------------------------
 
 

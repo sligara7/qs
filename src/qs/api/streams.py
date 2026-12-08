@@ -47,7 +47,10 @@ class EventBroadcaster:
 
 
 def json_safe(value: Any) -> Any:
-    """Make an event payload JSON-serialisable (numpy scalars, dataclasses, tuples)."""
+    """Make an event payload JSON-serialisable (numpy scalars and arrays, dataclasses, tuples)."""
+    if hasattr(value, "tolist") and hasattr(value, "ndim") and getattr(value, "ndim", 0) > 0:
+        with contextlib.suppress(Exception):
+            return json_safe(value.tolist())  # an array: its items, not its repr
     if hasattr(value, "item") and callable(value.item) and not isinstance(value, (str, bytes)):
         with contextlib.suppress(Exception):
             return value.item()

@@ -17,8 +17,10 @@ Emits: nothing. Every method is thread-safe.
     ``.plans() -> Mapping[str, PlanFactory]``  A copy of every plan, by name.
     ``.devices() -> Mapping[str, DeviceEntry]``  A copy of every device entry, by name.
     ``.get_plan(name) -> PlanFactory``  The plan called ``name``; RegistryError if unknown.
-    ``.get_device(name) -> Any``  The device called ``name``; a dotted name walks components
-        (``motor.setpoint``). RegistryError if the device or a component is unknown.
+    ``.get_device(name) -> Any``  The device called ``name``; a path walks into it as hextools
+        #151 writes one: ``.attr`` for a component, ``[n]`` for a DeviceVector child, ``['key']``
+        for a DeviceMap child (``panda1.pulse[1].width``). RegistryError if the device or a step
+        is unknown or the path is malformed.
     ``.has_device(name) -> bool``  Whether ``get_device(name)`` would succeed.
     ``.add_device(name, device) -> None``  Register a definition-made device, replacing one of the
         same origin; RegistryError if the profile defines ``name``.

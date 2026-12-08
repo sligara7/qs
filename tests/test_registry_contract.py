@@ -152,3 +152,26 @@ def test_resolve_returns_a_factory_so_the_generator_is_made_at_run_time(registry
 def test_resolve_refuses_an_unknown_plan_before_touching_the_arguments(registry: Registry) -> None:
     with pytest.raises(RegistryError, match="Unknown plan"):
         registry.resolve("nope", ["motor"])
+
+
+def test_paths_written_as_hextools_151_writes_them_reach_vector_and_map_children() -> None:
+    """hextools #151 names a child as a Python expression: ``.attr``, ``[n]`` for a DeviceVector,
+    ``['key']`` for a DeviceMap (hextools.catalog.namespace.iter_children)."""
+    from ophyd_async.core import Device, DeviceMap, DeviceVector, soft_signal_rw
+
+    class Box(Device):
+        def __init__(self, name: str = "") -> None:
+            self.pulse = DeviceVector({1: soft_signal_rw(float), 2: soft_signal_rw(float)})
+            self.lens = DeviceMap({"cu": soft_signal_rw(float)})
+            super().__init__(name=name)
+
+    box = Box(name="panda1")
+    registry = Registry()
+    registry.load_from(LoadResult(devices={"panda1": box}, plans={}))
+    assert registry.get_device("panda1.pulse[2]") is box.pulse[2]
+    assert registry.get_device("panda1.lens['cu']") is box.lens["cu"]
+    assert registry.get_device('panda1.lens["cu"]') is box.lens["cu"]
+    with pytest.raises(RegistryError, match="no component"):
+        registry.get_device("panda1.pulse[9]")
+    with pytest.raises(RegistryError):
+        registry.get_device("panda1.pulse[")

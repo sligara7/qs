@@ -16,7 +16,9 @@ Threading model (accepted decisions ``dec:runengine-own-thread`` and
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import enum
+import inspect
 import logging
 import os
 import queue
@@ -89,6 +91,23 @@ def _plain(value: Any) -> Any:
     if value is None or isinstance(value, (str, int, float, bool)):
         return value
     return str(value)
+
+
+def _reading_subscriber(obj: Any) -> Callable[[Callable[[Mapping[str, Any]], None]], None] | None:
+    """``obj``'s way to subscribe to its readings, or None.
+
+    bluesky >= 1.16 (ophyd-async >= 0.22) names it ``subscribe_reading``; before that ophyd-async
+    called it ``subscribe``. Sync ophyd also has a ``subscribe``, with a different callback, so the
+    old name is trusted only on an ophyd-async object.
+    """
+    method = getattr(obj, "subscribe_reading", None)
+    if callable(method):
+        return cast("Callable[[Callable[[Mapping[str, Any]], None]], None]", method)
+    is_async = any(getattr(k, "__module__", "").startswith("ophyd_async") for k in type(obj).__mro__)
+    method = getattr(obj, "subscribe", None)
+    if is_async and callable(method):
+        return cast("Callable[[Callable[[Mapping[str, Any]], None]], None]", method)
+    return None
 
 
 def _run_entry(bundler: Any) -> dict[str, Any]:
@@ -314,6 +333,63 @@ class EngineHost:
     def closed_runs(self) -> list[dict[str, Any]]:
         """The closed entries of :meth:`run_list`."""
         return [entry for entry in self.run_list() if not entry["is_open"]]
+
+    def subscribe_reading(self, obj: Any, callback: Callable[[dict[str, Any]], None]) -> Callable[[], None]:
+        """Call ``callback`` with each new reading of ``obj``; returns the function that stops it.
+
+        Read-only by construction: the only calls made on ``obj`` are its subscribe and clear_sub.
+        The subscription is made on the RunEngine's loop, as ophyd-async requires, and ``callback``
+        runs there for every update, so it must only hand the reading on (``cap:engine-isolation``).
+        """
+        self._require_engine()
+        subscribe = _reading_subscriber(obj)
+        if subscribe is None:
+            raise EngineHostError(
+                f"{getattr(obj, 'name', obj)!r} cannot be watched: it does not publish readings "
+                "(bluesky's Subscribable: an ophyd-async device or signal)"
+            )
+        own = getattr(obj, "name", None)
+
+        def on_readings(readings: Mapping[str, Any]) -> None:
+            key = own if own in readings else next(iter(readings), None)
+            if key is not None:
+                callback(dict(readings[key]))
+
+        async def start() -> None:
+            subscribe(on_readings)
+
+        async def stop() -> None:
+            with contextlib.suppress(KeyError, ValueError):
+                obj.clear_sub(on_readings)
+
+        self.run_on_engine_loop(start(), timeout=10)
+
+        def unsubscribe() -> None:
+            pending = stop()
+            try:
+                self.run_on_engine_loop(pending, timeout=10)
+            except EngineHostError:  # the engine has gone; so has the subscription
+                pending.close()
+
+        return unsubscribe
+
+    def fetch_units(self, obj: Any) -> str | None:
+        """The units ``obj``'s own reading is described with, or None (never raises)."""
+
+        async def describe() -> Any:
+            described = obj.describe()
+            return await described if inspect.isawaitable(described) else described
+
+        pending = describe()
+        try:
+            descriptions = self.run_on_engine_loop(pending, timeout=10)
+        except Exception:  # noqa: BLE001 - units are a nicety; their absence is the answer
+            pending.close()
+            return None
+        own = getattr(obj, "name", None)
+        key = own if own in descriptions else next(iter(descriptions), None)
+        units = descriptions[key].get("units") if key is not None else None
+        return str(units) if units else None
 
     def _noting_runs(self, plan: Generator[Any, Any, Any]) -> Generator[Any, Any, Any]:
         """``plan``, with each run's entry noted as it opens — no document subscription involved.

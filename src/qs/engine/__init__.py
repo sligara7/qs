@@ -11,7 +11,8 @@ Accepts: a profile source (qs.sources) to load; plan factories (zero-argument ca
     plan generator) with an item uid and start-document metadata; pause, resume, abort, stop and
     halt requests; functions and coroutines to run on the engine's thread or event loop.
 Returns: a ``Future[PlanOutcome]`` per plan; the engine's state; read-only views of the RunEngine
-    (``RE.md``, open runs, per-stream event counts, subscribed callbacks).
+    (``RE.md``, open runs, per-stream event counts, subscribed callbacks); live readings and units
+    of devices, read without writing.
 Raises: ``EngineHostError`` for misuse: no engine yet, the wrong state for the request, or a host
     that is not running. Errors from functions run on the engine thread come back through their
     future or ``call``; a failing plan never raises, it becomes a ``PlanOutcome``.
@@ -68,6 +69,15 @@ Emits: ``EngineEvent``s on the ``EventBus``: ``state`` (host state), ``re_state`
         engine thread (the generator is made there; ``metadata`` goes to the RunEngine for the
         start document). EngineHostError unless the engine exists and is idle. The future resolves
         when the plan is over, however it ended; a pause keeps it pending.
+    ``.subscribe_reading(obj, callback) -> Callable[[], None]``  Call ``callback`` with each new
+        reading of ``obj`` (its own reading: ``value``, ``timestamp`` ...), the current one first;
+        returns the function that stops it. Only an object that publishes readings can be watched:
+        bluesky's ``subscribe_reading`` (bluesky >= 1.16) or an ophyd-async object's older
+        ``subscribe``; anything else (sync ophyd) raises EngineHostError, as does having no
+        engine. The subscription is made on the RunEngine's loop and ``callback`` runs there, so it
+        must only hand the reading on. Nothing is written to ``obj``.
+    ``.fetch_units(obj) -> str | None``  The units ``obj``'s own reading is described with, read
+        on the RunEngine's loop; None when there are none or describing fails (never raises).
     ``.request_pause(defer) -> None``  Ask the RunEngine to pause, now or (``defer``) at the next
         checkpoint. EngineHostError if no engine.
     ``.resume() -> None``  Resume a paused plan and return at once; EngineHostError unless paused.

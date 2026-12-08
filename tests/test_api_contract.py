@@ -472,6 +472,101 @@ def test_log_records_stream_on_the_info_websocket(client: TestClient, applicatio
     assert {"time", "module", "lineno"} <= set(record)
 
 
+@pytest.fixture
+def watched(application: Application) -> Iterator[tuple]:
+    """An ophyd-async signal and one derived from it, registered as a device definition would be."""
+    from ophyd_async.core import derived_signal_r, soft_signal_rw
+
+    host, registry = application.services.host, application.services.registry
+    eres = soft_signal_rw(float, 0.005, name="eres", units="deg")
+
+    def per_rev(eres: float) -> int:
+        return round(360 / eres)
+
+    counts = derived_signal_r(per_rev, derived_units="counts", eres=eres)
+    counts.set_name("counts_per_rev")
+    for signal in (eres, counts):
+        host.run_on_engine_loop(signal.connect(), timeout=10)
+        registry.add_device(signal.name, signal)
+
+    def put(value: float) -> None:
+        async def setting() -> None:
+            await eres.set(value)
+
+        host.run_on_engine_loop(setting(), timeout=10)
+
+    def value() -> float:
+        return host.run_on_engine_loop(eres.get_value(), timeout=10)
+
+    try:
+        yield eres, counts, put, value
+    finally:
+        for signal in (eres, counts):
+            registry.remove_device(signal.name)
+
+
+def _next(ws, key: str, deadline: float = 10.0) -> dict:
+    end = time.monotonic() + deadline
+    while time.monotonic() < end:
+        msg = ws.receive_json()["msg"]
+        if key in msg:
+            return msg
+    raise AssertionError(f"no {key!r} message")
+
+
+def test_readings_websocket_watches_and_never_writes(client: TestClient, watched) -> None:
+    """req:qs-read-only-device-readings: hextools #151's subscribe_reading/fetch_units over HTTP."""
+    eres, counts, put, value = watched
+    with client.websocket_connect(f"/api/qs/readings/ws?api_key={API_KEY}") as ws:
+        ws.send_json({"subscribe": "eres"})
+        assert _next(ws, "subscribed") == {"subscribed": "eres", "units": "deg"}
+        ws.send_json({"subscribe": "counts_per_rev"})
+        assert _next(ws, "subscribed")["units"] == "counts"
+        latest: dict = {}
+        while set(latest) != {"eres", "counts_per_rev"}:
+            latest.update(_next(ws, "readings")["readings"])
+        assert latest["eres"]["value"] == 0.005 and latest["counts_per_rev"]["value"] == 72000
+        put(0.01)
+        while latest["counts_per_rev"]["value"] != 36000:
+            latest.update(_next(ws, "readings")["readings"])
+
+        for attempt in (
+            {"set": "eres", "value": 1.0},
+            {"put": {"eres": 1.0}},
+            {"subscribe": "eres", "value": 2},
+        ):
+            ws.send_json(attempt)
+            assert "only" in _next(ws, "error")["error"]
+        ws.send_json({"subscribe": "no_such_device"})
+        assert "no_such_device" in _next(ws, "error")["error"]
+        ws.send_json({"subscribe": "motor"})  # a sync ophyd SynAxis
+        assert "cannot be watched" in _next(ws, "error")["error"]
+        ws.send_json({"unsubscribe": "eres"})
+        assert _next(ws, "unsubscribed") == {"unsubscribed": "eres"}
+    assert value() == 0.01, "nothing on the channel wrote to the device"
+    units = client.get("/api/qs/readings/units", params={"name": "counts_per_rev"}).json()
+    assert units["success"] and units["units"] == "counts"
+    assert client.get("/api/qs/readings/units", params={"name": "nope"}).json()["success"] is False
+
+
+def test_an_array_reading_arrives_as_numbers(client: TestClient, application: Application) -> None:
+    """hextools #151 watches spectra (GERM_MCA): an array must reach the client as a list."""
+    import numpy as np
+    from ophyd_async.core import Array1D, soft_signal_rw
+
+    host, registry = application.services.host, application.services.registry
+    mca = soft_signal_rw(Array1D[np.float64], np.array([1.0, 2.5, 4.0]), name="mca")
+    host.run_on_engine_loop(mca.connect(), timeout=10)
+    registry.add_device("mca", mca)
+    try:
+        with client.websocket_connect(f"/api/qs/readings/ws?api_key={API_KEY}") as ws:
+            ws.send_json({"subscribe": "mca"})
+            _next(ws, "subscribed")
+            assert _next(ws, "readings")["readings"]["mca"]["value"] == [1.0, 2.5, 4.0]
+    finally:
+        registry.remove_device("mca")
+
+
 def test_console_websocket(client: TestClient, application: Application) -> None:
     with client.websocket_connect(f"/api/console_output/ws?api_key={API_KEY}") as ws:
         application.services.console.feed("ws-console-marker\n")

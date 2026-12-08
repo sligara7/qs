@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse, JSONResponse
 
 from qs import __version__
 from qs.api.deps import Services
-from qs.api.routers import auth, engine, misc, qs_devices, queue, resources, status, ws
+from qs.api.routers import auth, engine, misc, qs_devices, queue, readings, resources, status, ws
 from qs.errors import ErrorCode
 
 logger = logging.getLogger(__name__)
@@ -55,6 +55,7 @@ def create_app(
         auth.router,
         ws.router,
         qs_devices.router,
+        readings.router,
     ):
         app.include_router(r, prefix="/api")
 

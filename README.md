@@ -103,6 +103,17 @@ the result read-only in `/api/status` under `qs.experiment` (`data_session`, `cy
 `proposal`, `username`, `start_datetime`) and, with `engine.require_synced_experiment`,
 refuses `queue/start` and autostart until `data_session` is set.
 
+### Watching devices
+
+`/api/qs/readings/ws` streams live readings of any device or signal the profile defines,
+derived signals included, and cannot change anything: after authenticating, a client sends
+`{"subscribe": "rot_motor.user_readback"}` (or `{"unsubscribe": ...}`; paths as hextools
+writes them, `panda1.pulse[1].width`), gets `{"subscribed": name, "units": ...}`, then batches
+`{"readings": {name: {"value", "timestamp", ...}}}` with the latest reading of each name at most
+every 0.1 s. Any other message is refused. `GET /api/qs/readings/units?name=...` returns one
+signal's units. Only ophyd-async devices and signals publish readings; sync ophyd ones are
+refused by name.
+
 ### Reading the logs
 
 `journalctl -fu qs.service` is meant to tell the story without the code. Every fault is one

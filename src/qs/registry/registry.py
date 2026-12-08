@@ -8,6 +8,7 @@ with devices instantiated from stored definitions, and resolves a queue item
 
 from __future__ import annotations
 
+import re
 import threading
 from collections.abc import Callable, Generator, Mapping
 from dataclasses import dataclass
@@ -18,6 +19,39 @@ from qs.sources import LoadResult, PlanFactory
 
 class RegistryError(LookupError):
     """Unknown plan or device, or an operation the registry refuses."""
+
+
+class _Attr(str):
+    """A ``.name`` step of a device path (an index step is an int or a plain str key)."""
+
+
+_STEP = re.compile(r"\.(?P<attr>[A-Za-z_]\w*)|\[(?:(?P<int>-?\d+)|'(?P<sq>[^']*)'|\"(?P<dq>[^\"]*)\")\]")
+
+
+def _parse_path(name: str) -> tuple[str, list[Any]]:
+    """``panda1.pulse[1].width`` -> ("panda1", [.pulse, 1, .width]); hextools #151 writes child
+    paths as Python expressions (``[n]`` for a DeviceVector, ``['key']`` for a DeviceMap)."""
+    head = re.match(r"[A-Za-z_]\w*", name)
+    if head is None:
+        raise RegistryError(f"Unknown device: {name!r}")
+    steps: list[Any] = []
+    pos = head.end()
+    while pos < len(name):
+        m = _STEP.match(name, pos)
+        if m is None:
+            raise RegistryError(f"Device {head.group()!r} has no component {name[pos:]!r}")
+        if m["attr"] is not None:
+            steps.append(_Attr(m["attr"]))
+        elif m["int"] is not None:
+            steps.append(int(m["int"]))
+        else:
+            steps.append(m["sq"] if m["sq"] is not None else m["dq"])
+        pos = m.end()
+    return head.group(), steps
+
+
+def _show(step: Any) -> str:
+    return repr(str(step)) if isinstance(step, _Attr) else f"[{step!r}]"
 
 
 @dataclass(frozen=True)
@@ -64,17 +98,17 @@ class Registry:
 
     def get_device(self, name: str) -> Any:
         """Look up a device by name; dotted names walk attributes (``motor.setpoint``)."""
-        head, _, rest = name.partition(".")
+        head, steps = _parse_path(name)
         with self._lock:
             try:
                 obj = self._devices[head].device
             except KeyError:
                 raise RegistryError(f"Unknown device: {head!r}") from None
-        for attr in filter(None, rest.split(".")):
+        for step in steps:
             try:
-                obj = getattr(obj, attr)
-            except AttributeError:
-                raise RegistryError(f"Device {head!r} has no component {attr!r}") from None
+                obj = obj[step] if not isinstance(step, _Attr) else getattr(obj, step)
+            except (AttributeError, KeyError, IndexError, TypeError):
+                raise RegistryError(f"Device {head!r} has no component {_show(step)}") from None
         return obj
 
     def has_device(self, name: str) -> bool:

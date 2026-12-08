@@ -20,6 +20,11 @@ Emits: ``console_output`` on the ``EventBus`` for each line printed while ``Cons
     ``log_message``). ``/api/re/runs`` lists the engine's ``run_list`` (``active``: all runs of the
     current plan), and ``/api/re/metadata`` returns ``RE.md`` filtered by
     ``engine.permitted_re_metadata_keys``, under ``re_metadata`` and ``metadata``.
+    ``/api/qs/readings/ws`` is read-only: a client sends ``{"subscribe": name}`` or
+    ``{"unsubscribe": name}`` (``name`` a registry path) and gets ``{"subscribed", "units"}``, then
+    ``{"readings": {name: reading}}`` with the latest reading of each name at most every 0.1 s;
+    anything else is refused with ``{"error"}``. ``GET /api/qs/readings/units?name=`` gives one
+    reading's units. Arrays arrive as lists.
 
 ``create_app(services, allow_origins, smoke_page) -> FastAPI``  The HTTP and websocket API over
     ``services``, with CORS for ``allow_origins`` and, if ``smoke_page``, the smoke page.
