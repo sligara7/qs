@@ -3,7 +3,9 @@
 Used by tools/acceptance.sh hextools. Exits non-zero unless both items succeed, run one at a time,
 count's run is in the sim's Tiled with queue_server.queue_item_uid in its start document, the run
 list named the plan while it ran, and /api/info/ws streamed log records with levelno
-(bluesky-queueserver parity, qs increment 1).
+(bluesky-queueserver parity, qs increment 1); and /api/qs/readings/ws showed the rotation stage's
+readback following the move and its derived counts per revolution, with units, while refusing a
+write (read-only device view, qs increment 2).
 """
 
 import json
@@ -40,8 +42,38 @@ def listen() -> None:
                 log_records.append(msg["log_message"])
 
 
+units: dict[str, str | None] = {}
+readings: dict[str, list] = {}
+refusals: list[str] = []
+watching = threading.Event()
+WATCH = ("rot_motor.user_readback", "rot_motor.encoder_counts_per_rev")
+
+
+def watch() -> None:
+    url = os.environ.get("QS_URL", "http://127.0.0.1:60610").replace("http", "ws", 1)
+    with websockets.sync.client.connect(f"{url}/api/qs/readings/ws?api_key={os.environ['QS_API_KEY']}") as ws:
+        for name in WATCH:
+            ws.send(json.dumps({"subscribe": name}))
+        ws.send(json.dumps({"set": "rot_motor.user_setpoint", "value": 99}))  # must be refused
+        while True:
+            try:
+                msg = json.loads(ws.recv(timeout=1))["msg"]
+            except TimeoutError:
+                continue
+            if "subscribed" in msg:
+                units[msg["subscribed"]] = msg["units"]
+                if len(units) == len(WATCH):
+                    watching.set()
+            for name, reading in msg.get("readings", {}).items():
+                readings.setdefault(name, []).append(reading["value"])
+            if "error" in msg:
+                refusals.append(msg["error"])
+
+
 threading.Thread(target=listen, daemon=True).start()
+threading.Thread(target=watch, daemon=True).start()
 listening.wait(10)
+watching.wait(20)
 RM.queue_start()
 plan_names_seen: set[str] = set()
 polls: list[float] = []
@@ -86,4 +118,12 @@ print("/re/runs closed after the queue (last plan: count):", closed)
 ok &= [(r.get("plan_name"), r["uid"]) for r in closed] == [("count", count_uid)]
 print(f"log records on /api/info/ws: {len(log_records)}; e.g. {log_records[:1]}")
 ok &= bool(log_records) and all(isinstance(r.get("levelno"), int) for r in log_records)
+time.sleep(1)  # the last readings of the move
+readback, per_rev = readings.get(WATCH[0], []), readings.get(WATCH[1], [])
+print(f"units {units}; readback {len(readback)} readings, last {readback[-1:]}; counts/rev {per_rev[-1:]}")
+print(f"write attempts refused: {len(refusals)} ({refusals[:1]})")
+ok &= WATCH[0] in units and units.get(WATCH[1]) == "counts"  # the readback has whatever EGU the IOC sets
+ok &= bool(readback) and abs(readback[-1] - 5) < 0.05 and not any(abs(v - 99) < 1 for v in readback)
+ok &= per_rev[-1:] == [72000]
+ok &= len(refusals) == 1 and "read-only" in refusals[0]
 sys.exit(0 if ok and len(history) == 2 else 1)
