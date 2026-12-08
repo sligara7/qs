@@ -242,6 +242,28 @@ def test_run_lists_follow_bluesky_queueserver(client: TestClient) -> None:
     assert client.post("/api/re/runs", json={"option": "active"}).json()["run_list"] == active
 
 
+def test_run_list_uid_changes_whenever_the_run_list_does(client: TestClient) -> None:
+    """bluesky-queueserver-api reloads /re/runs only when status run_list_uid changes, so the uid
+    must move when a run opens and when it closes, not only when the plan ends."""
+    seen: list[tuple[str, list]] = []
+    client.post(
+        "/api/queue/item/add",
+        json={"item": {"name": "count", "args": [["det"]], "kwargs": {"num": 6, "delay": 0.2}}},
+    )
+    client.post("/api/queue/start")
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        uid = status(client)["run_list_uid"]
+        runs = client.get("/api/re/runs/active").json()["run_list"]
+        if not seen or seen[-1][0] != uid:
+            seen.append((uid, [(r.get("plan_name"), r["is_open"]) for r in runs]))
+        if status(client)["items_in_history"] == 1 and status(client)["manager_state"] == "idle":
+            break
+        time.sleep(0.05)
+    assert [("count", True)] in [lists for _, lists in seen], seen
+    assert seen[-1][1] == [("count", False)], seen
+
+
 def test_re_metadata_is_filtered_by_the_permitted_keys(application: Application) -> None:
     """bluesky-queueserver 0cd5365/c9d0f1e: the keys filter what is RETURNED; default /scan_id,
     /versions; nested values stay JSON; an empty list is refused. 're_metadata' is upstream's

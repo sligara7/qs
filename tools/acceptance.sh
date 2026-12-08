@@ -56,7 +56,7 @@ cat >"$work/qs.yml" <<YML
 startup: {kind: ipython, startup_dir: $startup}
 database: {url: "sqlite:///$work/qs.sqlite"}
 http: {host: 127.0.0.1, port: 60610}
-engine: {stream_device_progress: true, capture_console: true}
+engine: {stream_device_progress: true, capture_console: true, stream_logs: true}
 YML
 echo "[acceptance] starting qs ($mode)..."
 run python -m qs.runtime.main --config "$work/qs.yml" >"$work/qs.log" 2>&1 &

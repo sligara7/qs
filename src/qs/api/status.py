@@ -145,7 +145,9 @@ class StatusReporter:
             "ip_kernel_state": None,
             "ip_kernel_captured": None,
             "pause_pending": False,
-            "run_list_uid": _uid_of("runs", host.last_outcome.run_uids if host.last_outcome else ()),
+            # From the run list itself, so it moves when a run opens or closes: clients such as
+            # bluesky-queueserver-api reload /re/runs only when this changes.
+            "run_list_uid": _uid_of("runs", tuple((r["uid"], r["is_open"]) for r in host.run_list())),
             "plan_queue_uid": _uid_of("queue", self._queue.revision),
             "plan_history_uid": _uid_of("history", history_len + len(pending)),
             "devices_existing_uid": self._registry_uid,
