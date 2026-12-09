@@ -5,7 +5,9 @@ count's run is in the sim's Tiled with queue_server.queue_item_uid in its start 
 list named the plan while it ran, and /api/info/ws streamed log records with levelno
 (bluesky-queueserver parity, qs increment 1); and /api/qs/readings/ws showed the rotation stage's
 readback following the move and its derived counts per revolution, with units, while refusing a
-write (read-only device view, qs increment 2).
+write (read-only device view, qs increment 2); and set_value moved the stage as a plan in the
+history, was refused while another set held the lock, and stop_device stopped a long move part-way
+(device actions through the queue, qs increment 3).
 """
 
 import json
@@ -14,6 +16,7 @@ import sys
 import threading
 import time
 
+import httpx
 import websockets.sync.client
 from bluesky_queueserver_api import BPlan
 from bluesky_queueserver_api.http import REManagerAPI
@@ -126,4 +129,45 @@ ok &= units == {WATCH[0]: "deg", WATCH[1]: "counts"}  # the stage's real .EGU, s
 ok &= bool(readback) and abs(readback[-1] - 5) < 0.05 and not any(abs(v - 99) < 1 for v in readback)
 ok &= per_rev[-1:] == [72000]
 ok &= len(refusals) == 1 and "read-only" in refusals[0]
+
+# ---- increment 3: device actions through the queue ---------------------------------------
+api = httpx.Client(
+    base_url=os.environ.get("QS_URL", "http://127.0.0.1:60610") + "/api",
+    headers={"Authorization": f"ApiKey {os.environ['QS_API_KEY']}"},
+    timeout=30,
+)
+
+
+def settle(entries: int) -> dict:
+    deadline = time.time() + 60
+    while len(api.get("/history/get").json()["items"]) < entries or RM.status()["manager_state"] != "idle":
+        if time.time() > deadline:
+            sys.exit("timed out waiting for a device action")
+        time.sleep(0.2)
+    return api.get("/history/get").json()["items"][-1]
+
+
+reply = api.post("/qs/actions/set_value", json={"name": "rot_motor", "value": 10}).json()
+entry = settle(len(history) + 1)
+print(f"set_value 10: {reply['success']} -> history {entry['name']} {entry['result']['exit_status']}")
+ok &= reply["success"] and entry["name"] == "qs_set_value" and entry["result"]["exit_status"] == "success"
+time.sleep(0.5)
+ok &= abs(readback[-1] - 10) < 0.05 if (readback := readings.get(WATCH[0], [])) else False
+
+reply = api.post("/qs/actions/set_value", json={"name": "rot_motor", "value": 300}).json()
+while RM.status()["re_state"] != "running":
+    time.sleep(0.05)
+time.sleep(1.0)
+busy = api.post("/qs/actions/set_value", json={"name": "rot_motor", "value": 0}).json()
+stopped = api.post("/qs/actions/stop_device", json={"name": "rot_motor"}).json()
+entry = settle(len(history) + 2)
+time.sleep(0.5)
+where = readings[WATCH[0]][-1]
+print(
+    f"second set while moving: {busy.get('code')}; stop_device: {stopped['success']}; "
+    f"stopped at {where:.2f} deg; "
+    f"history {entry['name']} {entry['result']['exit_status']}"
+)
+ok &= reply["success"] and busy["success"] is False and busy.get("code") == "QS-ENGINE-BUSY"
+ok &= stopped["success"] and 10 < where < 299 and entry["name"] == "qs_set_value"
 sys.exit(0 if ok and len(history) == 2 else 1)
