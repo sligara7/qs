@@ -122,7 +122,7 @@ time.sleep(1)  # the last readings of the move
 readback, per_rev = readings.get(WATCH[0], []), readings.get(WATCH[1], [])
 print(f"units {units}; readback {len(readback)} readings, last {readback[-1:]}; counts/rev {per_rev[-1:]}")
 print(f"write attempts refused: {len(refusals)} ({refusals[:1]})")
-ok &= WATCH[0] in units and units.get(WATCH[1]) == "counts"  # the readback has whatever EGU the IOC sets
+ok &= units == {WATCH[0]: "deg", WATCH[1]: "counts"}  # the stage's real .EGU, served by hex_sim
 ok &= bool(readback) and abs(readback[-1] - 5) < 0.05 and not any(abs(v - 99) < 1 for v in readback)
 ok &= per_rev[-1:] == [72000]
 ok &= len(refusals) == 1 and "read-only" in refusals[0]
