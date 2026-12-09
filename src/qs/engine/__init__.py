@@ -64,7 +64,8 @@ Emits: ``EngineEvent``s on the ``EventBus``: ``state`` (host state), ``re_state`
     ``.load_source(source, timeout) -> LoadResult``  Load ``source`` on the engine thread and use
         the RunEngine it made, or build one; raises what the source raised. First sets
         ``_QSERVER_RE_WORKER_ACTIVE=1`` and ``_QSERVER_RUNNING_IPYTHON_KERNEL=0``, so a profile's
-        ``is_re_worker_active()`` answers as under bluesky-queueserver's worker.
+        ``is_re_worker_active()`` answers as under bluesky-queueserver's worker, and puts
+        matplotlib on ``agg`` (no interactive backend works off the main thread).
     ``.run_plan(plan_factory, item_uid, metadata) -> Future[PlanOutcome]``  Run one plan on the
         engine thread (the generator is made there; ``metadata`` goes to the RunEngine for the
         start document). EngineHostError unless the engine exists and is idle. The future resolves

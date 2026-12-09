@@ -77,6 +77,25 @@ the queue and engine are closed, the profile's `atexit` handlers run (bluesky's
 Before serving, `qs --config ... --list-plans` loads the profile the way the service would and
 prints its devices and plans, which is the quickest check that a deployment will start.
 
+### GUIs, live plots and mock mode
+
+qs is the long-lived process and a GUI is one of its clients: run qs as the service above and
+point the GUI at its HTTP API. The queue, the RunEngine and a running plan belong to qs, so a GUI
+that crashes or is killed mid-plan changes nothing; start it again and it reattaches.
+
+Live plots come from Tiled, not from qs: the GUI streams the run's rows from the profile's Tiled
+(`bluesky_tiled_plugins.streaming.TiledBestEffortStreamer`, as hextools #151's GUI does). Rows
+arrive while the plan runs; a profile that wraps its `TiledWriter` in `BufferingWrapper` delays
+them by its buffer. The table holds a run's scalar hinted fields, so a camera-only count has no
+rows to plot. qs keeps matplotlib on `agg`, because profiles run off the main thread.
+
+For GUI work without a beamline, serve the profile's mock mode. For hextools:
+`HEXTOOLS_RUNNING_IN_CI=YES BEAMLINE_ACRONYM=HEX qs --startup-module hextools.profiles.collection`
+loads every device as an ophyd-async mock, with a local Tiled; readings, set and stop behave as
+on the beamline (a shutter's status follows an open). `tools/acceptance.sh hextools-mock` checks
+it. hextools' library code finds default devices through IPython's `get_ipython()`, which qs does
+not provide, so its device-settings snapshot plans see no devices under qs.
+
 ### Driving qs from a terminal
 
 `qsctl` is the operator command line (`qserver` cannot talk to qs: it speaks ZeroMQ). It reads
@@ -177,7 +196,8 @@ uv run playwright install chromium  # once, for tests/ui (or an installed Chrome
   beamline ([hex_sim](https://github.com/sligara7/hex_sim), referenced, never vendored), run by
   hand with `tools/acceptance.sh` (brings the sim up, boots hex-profile-collection with
   `HEX_SIM=1` under qs, runs `pytest -m acceptance`, cleans up). `tools/acceptance.sh hextools`
-  does the same for the hextools trial profile with a count/mv smoke.
+  does the same for the hextools trial profile with a count/mv smoke, and
+  `tools/acceptance.sh hextools-mock` serves hextools' own profile in mock mode, no sim needed.
   `tools/hex_sim_fault_tests.sh` is the shell form of the fault drills.
 - `tests/test_finch_spec_is_current.py` fails when finch's client spec (a live checkout,
   `$FINCH_DIR`) differs from qs's copy in `tests/data`; refresh it with `tools/refresh_finch_ops.py`.

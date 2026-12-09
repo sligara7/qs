@@ -857,3 +857,58 @@ def test_the_running_service_passes_its_configured_depth_through(tmp_path: Path)
         assert app.services.device_max_depth == 5
     finally:
         app.close()
+
+
+# ---- a client's death changes nothing (req:qs-outlives-its-gui) ----------------------------
+
+_DOOMED_CLIENT = """
+import json, sys, time
+import httpx, websockets.sync.client as ws
+url, key = sys.argv[1], sys.argv[2]
+socks = [ws.connect(url.replace("http", "ws") + f"/api/{p}/ws?api_key={key}") for p in ("status", "info", "console_output")]
+h = {"Authorization": f"ApiKey {key}"}
+httpx.post(url + "/api/queue/item/add", headers=h,
+           json={"item": {"name": "slow_plan", "args": ["motor"], "kwargs": {"n": 6, "dwell": 0.3}}})
+httpx.post(url + "/api/queue/start", headers=h)
+print("started", flush=True)
+while True:
+    for s in socks:
+        try:
+            s.recv(timeout=0.05)
+        except TimeoutError:
+            pass
+"""
+
+
+def test_a_client_killed_mid_plan_changes_nothing(tmp_path: Path) -> None:
+    """A GUI that dies hard (SIGKILL: no close frames, no goodbyes) while a plan runs: the plan
+    still finishes with its cleanup, and the next client to attach sees how it ended."""
+    import signal
+    import subprocess
+    import sys
+
+    import httpx
+
+    from tests._live_server import live_server
+
+    with live_server(tmp_path, api_key=API_KEY) as (application, url):
+        doomed = subprocess.Popen(
+            [sys.executable, "-c", _DOOMED_CLIENT, url, API_KEY], stdout=subprocess.PIPE, text=True
+        )
+        try:
+            assert doomed.stdout.readline().strip() == "started"
+            wait_for(lambda: application.services.host.state.value == "running")
+            doomed.send_signal(signal.SIGKILL)
+            doomed.wait(10)
+        finally:
+            if doomed.poll() is None:
+                doomed.kill()
+        assert application.services.host.state.value == "running", "the plan did not notice"
+        wait_for(lambda: application.services.host.state.value == "idle", timeout=30)
+        headers = {"Authorization": f"Apikey {API_KEY}"}
+        (entry,) = httpx.get(f"{url}/api/history/get", headers=headers).json()["items"]
+        assert (entry["name"], entry["result"]["exit_status"]) == ("slow_plan", "success")
+        with TestClient(application.app, headers=headers) as fresh:
+            assert fresh.get("/api/status").json()["manager_state"] == "idle"
+            with fresh.websocket_connect(f"/api/status/ws?api_key={API_KEY}") as ws:
+                assert ws.receive_json()["items_in_history"] == 1

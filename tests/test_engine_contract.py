@@ -105,6 +105,25 @@ def test_profile_engine_is_adopted_and_born_on_engine_thread(host: EngineHost) -
     assert sum(isinstance(v, RunEngine) for v in ns.values()) == 1
 
 
+def test_a_profile_loads_when_matplotlib_picked_a_qt_backend(
+    host: EngineHost, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # On a desktop, matplotlib picks QtAgg from DISPLAY. A RunEngine built off the main thread
+    # with a Qt backend refuses to start (bluesky's DefaultDuringTask), so qs runs headless.
+    import matplotlib
+
+    monkeypatch.setitem(matplotlib.rcParams, "backend", "qtagg")
+    monkeypatch.setenv("MPLBACKEND", "qtagg")
+    startup = tmp_path / "startup"
+    startup.mkdir()
+    (startup / "00-re.py").write_text(
+        "import matplotlib\nfrom bluesky import RunEngine\n"
+        "RE = RunEngine({})\nbackend = matplotlib.get_backend()\n"
+    )
+    result = host.load_source(IPythonProfileSource(startup), timeout=60)
+    assert result.namespace["backend"].lower() == "agg"
+
+
 def test_profile_contents_are_collected(loaded: tuple[EngineHost, Registry]) -> None:
     host, registry = loaded
     assert {"motor", "det", "noisy_det"} <= set(registry.devices())

@@ -26,7 +26,7 @@ RM = REManagerAPI(http_server_uri=os.environ.get("QS_URL", "http://127.0.0.1:606
 RM.set_authorization_key(api_key=os.environ["QS_API_KEY"])
 RM.queue_clear()
 RM.history_clear()
-for item in (BPlan("mv", "rot_motor", 5), BPlan("count", ["kinetix1"], num=3)):
+for item in (BPlan("mv", "rot_motor", 5), BPlan("count", ["kinetix1", "rot_motor"], num=5, delay=0.2)):
     assert RM.item_add(item)["success"], item
 log_records: list[dict] = []
 listening = threading.Event()
@@ -73,6 +73,22 @@ def watch() -> None:
                 refusals.append(msg["error"])
 
 
+# ---- increment 4: live rows streamed from Tiled, as hextools #151's live plots get them ------
+live_rows: list[tuple[float, str]] = []
+streamer, stream_error = None, None
+try:
+    from bluesky_tiled_plugins.streaming import TiledBestEffortStreamer
+
+    container = from_uri(
+        os.environ.get("TILED_URI", "http://127.0.0.1:8000"),
+        api_key=os.environ.get("TILED_API_KEY", "secret"),
+    )["hex"]["raw"]
+    streamer = TiledBestEffortStreamer(container, out=lambda text: live_rows.append((time.time(), text)))
+    streamer.disable_plots()
+    streamer.start()
+except Exception as exc:  # noqa: BLE001 - the measurement is whether this works at all
+    stream_error = f"{type(exc).__name__}: {exc}"
+
 threading.Thread(target=listen, daemon=True).start()
 threading.Thread(target=watch, daemon=True).start()
 listening.wait(10)
@@ -86,6 +102,8 @@ while (s := RM.status())["items_in_queue"] or s["manager_state"] != "idle":
         sys.exit(f"timed out waiting for the queue: {s}")
     plan_names_seen |= {r["plan_name"] for r in RM.re_runs("active")["run_list"] if "plan_name" in r}
     polls.append(time.time())
+    if streamer is not None:
+        streamer.process_events()
     time.sleep(0.1)
 history = RM.history_get()["items"]
 ok = True
@@ -170,4 +188,13 @@ print(
 )
 ok &= reply["success"] and busy["success"] is False and busy.get("code") == "QS-ENGINE-BUSY"
 ok &= stopped["success"] and 10 < where < 299 and entry["name"] == "qs_set_value"
+
+if streamer is not None:
+    streamer.process_events()
+    streamer.disconnect()
+during = [text for at, text in live_rows if at <= count["result"]["time_stop"] + 0.5]
+print(f"live from Tiled: error={stream_error}; {len(live_rows)} lines, {len(during)} before count ended")
+for _, text in live_rows[:14]:
+    print("   |", text.rstrip()[:150])
+ok &= stream_error is None and bool(during)
 sys.exit(0 if ok and len(history) == 2 else 1)

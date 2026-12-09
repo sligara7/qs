@@ -22,6 +22,7 @@ import inspect
 import logging
 import os
 import queue
+import sys
 import threading
 import traceback
 from collections.abc import Callable, Coroutine, Generator, Mapping
@@ -150,6 +151,18 @@ def _callback_name(cb: Any) -> str:
     if name and name != "<lambda>":
         return name
     return type(cb).__name__ if name is None else f"{type(cb).__name__}:<lambda>"
+
+
+def _headless_matplotlib() -> None:
+    """Profiles load on the engine thread, where no interactive backend can run: a RunEngine built
+    there with a Qt one refuses to start. Plots are drawn by clients, so qs keeps matplotlib on agg."""
+    os.environ["MPLBACKEND"] = "agg"
+    mpl = sys.modules.get("matplotlib")
+    if mpl is not None and str(mpl.get_backend()).lower() != "agg":
+        logger.info(
+            "matplotlib backend %s replaced with agg: profiles run off the main thread", mpl.get_backend()
+        )
+        mpl.use("agg")
 
 
 class EngineHostError(RuntimeError):
@@ -629,6 +642,7 @@ class EngineHost:
     def _load_source_on_thread(self, source: ProfileSource) -> LoadResult:
         os.environ[RE_WORKER_ACTIVE_ENV] = "1"
         os.environ[RUNNING_IPYTHON_KERNEL_ENV] = "0"
+        _headless_matplotlib()
         result = source.load()
         if result.engine is not None:
             engine, adopted = result.engine, True
