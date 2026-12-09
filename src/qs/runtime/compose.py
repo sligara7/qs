@@ -7,6 +7,7 @@ device definitions re-instantiated, sequencer thread, HTTP application.
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -26,6 +27,7 @@ from qs.api import (
 from qs.devices import DeviceDefinitionService
 from qs.engine import EngineHost, EventBus
 from qs.persistence import Database, SqlDeviceDefinitionRepository, SqlQueueRepository
+from qs.plans import with_builtin_plans
 from qs.queue import QueueService
 from qs.registry import Registry
 from qs.runtime.config import Config
@@ -111,7 +113,7 @@ def build_application(
     )
 
     registry = Registry()
-    registry.load_from(load_result)
+    registry.load_from(dataclasses.replace(load_result, plans=with_builtin_plans(load_result.plans)))
     for key in config.ignored_config:
         logger.warning("[startup] ignoring config key %s: not applicable to qs", key)
     for name in config.ignored_environment:

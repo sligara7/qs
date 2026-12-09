@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import logging
 import signal
 import sys
@@ -140,6 +141,7 @@ def _log_load_failure(exc: BaseException) -> None:
 def list_plans(config: Any, out: Any = None) -> int:
     """Load the profile the way the service would and print what it found (no server)."""
     from qs.engine import EngineHost, EventBus
+    from qs.plans import with_builtin_plans
     from qs.registry import Registry
     from qs.runtime.compose import make_source
 
@@ -153,7 +155,7 @@ def list_plans(config: Any, out: Any = None) -> int:
             _log_load_failure(exc)
             return 1
         registry = Registry()
-        registry.load_from(result)
+        registry.load_from(dataclasses.replace(result, plans=with_builtin_plans(result.plans)))
         print(f"# {result.source_description}", file=out)
         print(f"# engine: {'adopted from profile' if host.engine_adopted else 'created by qs'}", file=out)
         print(f"\n{len(registry.devices())} devices", file=out)

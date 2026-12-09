@@ -11,7 +11,8 @@ Accepts: configuration from a YAML file (``--config`` or ``QSERVER_CONFIG``), th
     own sections win.
 Returns: a ``Config``, and an ``Application`` with every box built and wired: the profile loaded
     on the engine thread, the registry filled, the SQL queue, the sequencer thread running, stored
-    device definitions instantiated, and the FastAPI app.
+    device definitions instantiated, and the FastAPI app. The registry holds the profile's plans plus
+    qs's built-in ones (qs.plans; a built-in wins a name clash).
 Raises: ``FileNotFoundError`` for a missing config file; ``ValueError`` for an unknown override, an
     unknown key in a qs section, ``storage.backend: redis``, or a startup kind without its path;
     whatever the profile source raises while loading.

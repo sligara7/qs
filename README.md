@@ -114,6 +114,18 @@ every 0.1 s. Any other message is refused. `GET /api/qs/readings/units?name=...`
 signal's units. Only ophyd-async devices and signals publish readings; sync ophyd ones are
 refused by name.
 
+### Setting and stopping devices
+
+Every device write goes through the queue, which is the lock: `POST /api/qs/actions/set_value`
+with `{"name": "rot_motor", "value": 10, "wait": true}` runs qs's built-in plan
+`qs_set_value` (`bps.abs_set`, no run opened) once, outside the queue, exactly like
+`queue/item/execute`: it is refused with `QS-ENGINE-BUSY` while the queue runs or a plan is in
+progress, and its outcome is in the history. With `"wait": false` the plan ends once the set has
+started (a camera's continuous `Acquire`). `POST /api/qs/actions/stop_device` with
+`{"name": ...}` calls the device's `stop(success=True)` at any time, a plan running or not,
+since stopping only ever stops motion. `queue/item/execute` itself runs an item once and leaves
+the queue alone, as bluesky-queueserver does.
+
 ### Reading the logs
 
 `journalctl -fu qs.service` is meant to tell the story without the code. Every fault is one

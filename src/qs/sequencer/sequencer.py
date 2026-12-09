@@ -82,6 +82,7 @@ class Sequencer:
         self._closing = False
         self._thread: threading.Thread | None = None
         self._running_item: QueueItem | None = None
+        self._immediate: QueueItem | None = None  # an executed item, run once outside the queue
         self._last_error: str | None = None
 
     # ---- lifecycle ---------------------------------------------------------------
@@ -216,14 +217,34 @@ class Sequencer:
             self._loop_mode = bool(enable)
 
     def execute_now(self, item: QueueItem) -> None:
-        """httpserver ``queue/item/execute``: put the item at the front and start the queue."""
-        self._queue.push_front(item)
-        self.queue_start()
+        """bluesky-queueserver ``queue/item/execute``: run ``item`` once, now, outside the queue.
+
+        Only when nothing runs: not while the queue is started or a plan (or another executed
+        item) is in progress. The item is never added to the queue, the queue is not started,
+        and loop mode does not re-add it; its outcome goes to the history like any other.
+        """
+        self._check_experiment()
+        with self._lock:
+            if self._host.state is EngineState.NO_ENGINE:
+                raise SequencerError("No profile loaded; nothing can run")
+            busy = self._running or self._immediate is not None or self._running_item is not None
+            if busy or self._host.state is not EngineState.IDLE:
+                raise SequencerError(
+                    "Cannot execute now: the queue is running or a plan is in progress", ErrorCode.ENGINE_BUSY
+                )
+            self._immediate = item
+        logger.info("[queue] executing %s %s now, outside the queue", item.name, item.item_uid[:8])
+        self._wakeup.set()
 
     # ---- the loop ----------------------------------------------------------------
 
     def _loop(self) -> None:
         while not self._closing:
+            with self._lock:
+                immediate, self._immediate = self._immediate, None
+            if immediate is not None:
+                self._run_one(immediate, immediate=True)
+                continue
             if not self._should_run():
                 self._wakeup.wait(self._poll_interval)
                 self._wakeup.clear()
@@ -266,7 +287,7 @@ class Sequencer:
                 self._events.emit(EventKind.QUEUE_STATE, running=True, stop_pending=False, autostart=True)
             return self._running and self._host.state is EngineState.IDLE
 
-    def _run_one(self, item: QueueItem) -> None:
+    def _run_one(self, item: QueueItem, *, immediate: bool = False) -> None:
         self._running_item = item
         time_start = time.time()
         self._events.emit(EventKind.ITEM_STARTED, item_uid=item.item_uid, name=item.name)
@@ -300,7 +321,7 @@ class Sequencer:
         headline = self._log_outcome(item, outcome, time.time() - time_start)
         self._record(item, outcome, time_start)
         if outcome.succeeded:
-            if self._loop_mode:
+            if self._loop_mode and not immediate:
                 self._safe(lambda: self._queue.add(item.with_new_uid()))
         else:
             # Stop-and-wait: the queue stops itself; a human starts it again.

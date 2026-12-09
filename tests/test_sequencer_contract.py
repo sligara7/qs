@@ -150,14 +150,29 @@ def test_autostart_runs_items_as_they_arrive(stack) -> None:
     assert all(h.state is ItemState.COMPLETED for h in queue.history())
 
 
-def test_execute_now_runs_item_at_front(stack) -> None:
+def test_execute_now_runs_the_item_once_and_leaves_the_queue_alone(stack) -> None:
+    """bluesky-queueserver's queue/item/execute: run once, never enqueued, the queue not started."""
     host, queue, seq, _ = stack
     waiting, _ = queue.add(QueueItem(name="count", args=[["det"]]))
+    revision = queue.revision
     seq.execute_now(QueueItem(name="count", args=[["det"]], kwargs={"num": 2}))
-    wait_for(lambda: len(queue.history()) >= 1)
-    assert queue.history()[0].item.kwargs == {"num": 2}
-    wait_for(lambda: len(queue.history()) == 2)
-    assert queue.history()[1].item.item_uid == waiting.item_uid
+    wait_for(lambda: len(queue.history()) == 1 and host.state is EngineState.IDLE)
+    time.sleep(0.5)
+    assert [h.item.kwargs for h in queue.history()] == [{"num": 2}]
+    assert [i.item_uid for i in queue.items()] == [waiting.item_uid] and not seq.queue_running
+    assert queue.revision == revision + 1, "only the history entry changed the queue"
+
+
+def test_execute_now_is_refused_unless_nothing_runs(stack) -> None:
+    host, queue, seq, _ = stack
+    queue.add(QueueItem(name="slow_plan", args=["motor"], kwargs={"n": 3, "dwell": 0.3}))
+    seq.queue_start()
+    wait_for(lambda: host.state is EngineState.RUNNING)
+    with pytest.raises(SequencerError) as refused:
+        seq.execute_now(QueueItem(name="count", args=[["det"]]))
+    assert refused.value.code == "QS-ENGINE-BUSY"
+    wait_for(lambda: not seq.queue_running and host.state is EngineState.IDLE)
+    assert [h.item.name for h in queue.history()] == ["slow_plan"]
 
 
 def test_queue_persists_across_service_restart(tmp_path: Path) -> None:

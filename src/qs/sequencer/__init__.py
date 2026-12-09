@@ -42,8 +42,11 @@ Behaviour: while started (or with autostart on and items queued) and the engine 
     ``.set_autostart(enable) -> None``  Turn autostart on or off; turning it on needs a synced
         experiment when required (SequencerError).
     ``.set_loop_mode(enable) -> None``  Turn loop mode on or off.
-    ``.execute_now(item) -> None``  Put ``item`` at the front and start the queue (httpserver
-        ``queue/item/execute``); raises as ``queue_start``.
+    ``.execute_now(item) -> None``  Run ``item`` once, outside the queue, as bluesky-queueserver's
+        ``queue/item/execute`` does: it is never enqueued, the queue is not started, loop mode does
+        not re-add it, and its outcome goes to the history. SequencerError ``QS-ENGINE-BUSY``
+        unless nothing runs (queue stopped, engine idle, no other executed item); SequencerError if
+        no profile is loaded or, when required, no experiment is synced.
 ``SequencerError``  A refused request; a ``RuntimeError`` whose ``code`` attribute names the
     catalogue entry.
 """

@@ -373,6 +373,26 @@ class EngineHost:
 
         return unsubscribe
 
+    def stop_device(self, obj: Any) -> None:
+        """Call ``obj.stop(success=True)`` on the RunEngine's loop, as the RunEngine does on pause.
+
+        Allowed at any time, a plan running or not: it only ever stops motion. Raises
+        EngineHostError when there is no engine or ``obj`` has no ``stop``; raises what ``stop``
+        raises.
+        """
+        self._require_engine()
+        stop = getattr(obj, "stop", None)
+        if not callable(stop):
+            raise EngineHostError(f"{getattr(obj, 'name', obj)!r} cannot be stopped: it has no stop()")
+
+        async def stopping() -> None:
+            result = stop(success=True)
+            if inspect.isawaitable(result):
+                await result
+
+        logger.warning("[device] stop requested for %s", getattr(obj, "name", obj))
+        self.run_on_engine_loop(stopping(), timeout=30)
+
     def fetch_units(self, obj: Any) -> str | None:
         """The units ``obj``'s own reading is described with, or None (never raises)."""
 

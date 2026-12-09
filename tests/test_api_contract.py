@@ -567,6 +567,81 @@ def test_an_array_reading_arrives_as_numbers(client: TestClient, application: Ap
         registry.remove_device("mca")
 
 
+# ---- device actions through the queue (req:qs-device-actions-through-queue) ---------------
+
+
+def _history(client: TestClient) -> list[dict]:
+    return client.get("/api/history/get").json()["items"]
+
+
+def test_set_value_runs_once_as_a_plan_and_is_recorded(client: TestClient, application: Application) -> None:
+    assert "qs_set_value" in client.get("/api/plans/allowed").json()["plans_allowed"]
+    reply = client.post("/api/qs/actions/set_value", json={"name": "motor", "value": 2.5}).json()
+    assert reply["success"], reply
+    wait_for(lambda: len(_history(client)) == 1 and status(client)["manager_state"] == "idle")
+    (entry,) = _history(client)
+    assert (entry["name"], entry["item_uid"]) == ("qs_set_value", reply["item"]["item_uid"])
+    assert entry["result"]["exit_status"] == "success"
+    assert application.services.registry.get_device("motor").readback.get() == 2.5
+    assert status(client)["items_in_queue"] == 0, "it never entered the queue"
+
+
+def test_set_value_is_refused_while_anything_runs(client: TestClient) -> None:
+    client.post(
+        "/api/queue/item/add",
+        json={"item": {"name": "slow_plan", "args": ["motor"], "kwargs": {"n": 3, "dwell": 0.3}}},
+    )
+    client.post("/api/queue/start")
+    wait_for(lambda: status(client)["re_state"] == "running")
+    refused = client.post("/api/qs/actions/set_value", json={"name": "motor", "value": 9}).json()
+    assert refused["success"] is False and refused["code"] == "QS-ENGINE-BUSY"
+    wait_for(lambda: status(client)["manager_state"] == "idle" and len(_history(client)) == 1)
+    assert [h["name"] for h in _history(client)] == ["slow_plan"], "nothing was set behind the plan's back"
+
+
+class _Brake:
+    name = "brake"
+
+    def __init__(self) -> None:
+        self.stops: list[bool] = []
+
+    def stop(self, success: bool = False) -> None:
+        self.stops.append(success)
+
+
+def test_stop_device_is_allowed_even_while_a_plan_runs(client: TestClient, application: Application) -> None:
+    brake, registry = _Brake(), application.services.registry
+    registry.add_device("brake", brake)
+    try:
+        client.post(
+            "/api/queue/item/add",
+            json={"item": {"name": "slow_plan", "args": ["motor"], "kwargs": {"n": 3, "dwell": 0.3}}},
+        )
+        client.post("/api/queue/start")
+        wait_for(lambda: status(client)["re_state"] == "running")
+        assert client.post("/api/qs/actions/stop_device", json={"name": "brake"}).json()["success"]
+        assert brake.stops == [True], "stop(success=True), as the RunEngine stops devices when it pauses"
+        wait_for(lambda: status(client)["manager_state"] == "idle")
+    finally:
+        registry.remove_device("brake")
+
+
+def test_actions_refuse_what_cannot_be_set_or_stopped(client: TestClient, application: Application) -> None:
+    registry = application.services.registry
+    registry.add_device("brake", _Brake())  # stops, but has no set()
+    registry.add_device("plaque", object())  # neither
+    try:
+        for name, why in (("no_such_device", "no_such_device"), ("brake", "cannot be set")):
+            reply = client.post("/api/qs/actions/set_value", json={"name": name, "value": 1}).json()
+            assert reply["success"] is False and why in reply["msg"], reply
+        reply = client.post("/api/qs/actions/stop_device", json={"name": "plaque"}).json()
+        assert reply["success"] is False and "cannot be stopped" in reply["msg"], reply
+        assert _history(client) == [], "nothing refused ever reached the engine"
+    finally:
+        registry.remove_device("brake")
+        registry.remove_device("plaque")
+
+
 def test_console_websocket(client: TestClient, application: Application) -> None:
     with client.websocket_connect(f"/api/console_output/ws?api_key={API_KEY}") as ws:
         application.services.console.feed("ws-console-marker\n")

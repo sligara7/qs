@@ -24,7 +24,11 @@ Emits: ``console_output`` on the ``EventBus`` for each line printed while ``Cons
     ``{"unsubscribe": name}`` (``name`` a registry path) and gets ``{"subscribed", "units"}``, then
     ``{"readings": {name: reading}}`` with the latest reading of each name at most every 0.1 s;
     anything else is refused with ``{"error"}``. ``GET /api/qs/readings/units?name=`` gives one
-    reading's units. Arrays arrive as lists.
+    reading's units. Arrays arrive as lists. ``POST /api/qs/actions/set_value`` ``{name, value,
+    wait}`` runs the built-in plan ``qs_set_value`` (qs.plans) once through
+    ``Sequencer.execute_now``: refused unless nothing runs, recorded in the history.
+    ``POST /api/qs/actions/stop_device`` ``{name}`` stops a device at any time
+    (``EngineHost.stop_device``). ``POST /api/queue/item/execute`` follows the same execute path.
 
 ``create_app(services, allow_origins, smoke_page) -> FastAPI``  The HTTP and websocket API over
     ``services``, with CORS for ``allow_origins`` and, if ``smoke_page``, the smoke page.

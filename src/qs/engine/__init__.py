@@ -76,6 +76,9 @@ Emits: ``EngineEvent``s on the ``EventBus``: ``state`` (host state), ``re_state`
         ``subscribe``; anything else (sync ophyd) raises EngineHostError, as does having no
         engine. The subscription is made on the RunEngine's loop and ``callback`` runs there, so it
         must only hand the reading on. Nothing is written to ``obj``.
+    ``.stop_device(obj) -> None``  Call ``obj.stop(success=True)`` on the RunEngine's loop, as the
+        RunEngine does when it pauses; allowed whether or not a plan runs, and logged as a warning.
+        EngineHostError if there is no engine or ``obj`` has no ``stop``; raises what ``stop`` raises.
     ``.fetch_units(obj) -> str | None``  The units ``obj``'s own reading is described with, read
         on the RunEngine's loop; None when there are none or describing fails (never raises).
     ``.request_pause(defer) -> None``  Ask the RunEngine to pause, now or (``defer``) at the next
